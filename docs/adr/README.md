@@ -1,43 +1,11 @@
-# Architecture Decision Records (ADRs)
+# Architecture Decision Records
 
-This folder holds short, immutable records of significant architectural decisions:
-what was decided, why, and what follows from it. Read this index before proposing a
-change that affects structure, dependencies, or data flow.
-
-## Index
-
-| ID | Title | Status | Date |
-|----|-------|--------|------|
-| — | — | — | — |
-
-No ADRs yet. Add the next number when you create one.
-
-## Conventions
-
-- File name: `NNNN-kebab-case-title.md` (for example `0001-use-sqlite.md`).
-- One decision per file.
-- Statuses: `Proposed`, `Accepted`, `Superseded by NNNN`, `Deprecated`, `Rejected`.
-- Do not rewrite an `Accepted` ADR to change the decision. Add a new ADR that
-  supersedes it and update this index.
-- Keep each ADR short: context, decision, consequences.
-
-## Template
-
-```markdown
-# ADR-0001: Title
-
-Date: YYYY-MM-DD
-Status: Proposed
-
-## Context
-
-What situation or constraint led to this decision.
-
-## Decision
-
-What we decided to do.
-
-## Consequences
-
-What becomes easier, harder, or riskier as a result.
-```
+| Date | Title | Summary |
+| --- | --- | --- |
+| 2026-12-28 | [Use Architecture Decision Records](2026-12-28-use-adrs-for-architecture-decisions.md) | Capture significant decisions as concise, self-contained Markdown files. |
+| 2026-12-28 | [Use a Monorepo Layout](2026-12-28-use-monorepo-for-solride.md) | Co-locate `core_rs/`, `map_pipeline/`, `platform_shims/`, and `godot_app/` in one repo. |
+| 2026-12-28 | [Use Godot 4.3+ with a Rust Core via gdext](2026-12-28-use-godot-and-rust-gdext-core.md) | Pair Godot Mobile rendering with a portable Rust `gdext` core and tvOS spike gate. |
+| 2026-12-28 | [Enforce a Plugin Architecture for World and Presentation Assets](2026-12-28-use-plugin-architecture-for-world-assets.md) | Keep `.bin` chunks semantic and bind assets through manifests with `mallorca_base` fallback. |
+| 2026-12-28 | [Use Thin Native BLE Shims with Serialized GATT Queues](2026-12-28-use-native-ble-shims.md) | Isolate OS permissions and serialized GATT writes in native shims outside Rust. |
+| 2026-12-28 | [Enforce 80% Line Coverage and Rust BDD Gates in CI](2026-12-28-enforce-coverage-and-bdd-gates-in-ci.md) | Block PRs on `fmt`, `clippy -D warnings`, >= 80% line coverage, and `cargo test --test bdd`. |
+| 2026-12-28 | [Automate Headless Android APK Releases via GitHub Actions](2026-12-28-automate-android-apk-releases.md) | Cross-compile `aarch64-linux-android` and publish `solride-mallorca-scaffold.apk` to Releases. |
