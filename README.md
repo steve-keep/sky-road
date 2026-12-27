@@ -1,47 +1,53 @@
-# My Project
+# SolRide Mallorca
 
-A short one-line description of what this project does and who it's for.
+Indoor cycling game built with Godot 4 and a shared Rust core. MVP is a zero-login, offline-first experience across Android phones, iPads, Android TV, and Apple TV.
+
+| Target Platforms | MVP Login Gates | Bundled Mallorca Routes | Frame Rate Goal |
+| --- | --- | --- | --- |
+| 4 (Android, iPad, Android TV, Apple TV) | 0 | 4 | 60 fps (30 fps thermal fallback) |
 
 ## Overview
 
-My Project is a placeholder scaffold. Add a real description here once the project
-takes shape — what problem it solves, and what makes it useful.
+SolRide Mallorca (working title) is an arcade-forward indoor cycling game set on real-world Mallorca — positioned as the "Fortnite of indoor cycling." Instead of photo-real simulation, mandatory subscriptions, and cluttered telemetry HUDs, SolRide strips away accounts and lobbies so riders launch, pair a BLE smart trainer (or enter demo cadence mode), pick one of four predetermined Mallorca routes, and ride immediately.
 
-## Requirements
+## Features (MVP)
 
-- Nothing yet. Fill this in once there's something to run (language, runtime version, etc.).
+- Zero-login launch directly into the Home Hub
+- BLE FTMS smart-trainer pairing, auto-reconnect, SIM resistance, and Demo/Virtual Cadence fallback
+- 4 bundled Mallorca routes (Coastal Intro Loop, Coll de Sóller, Cap de Formentor, Sa Calobra)
+- Stylized 3D cyclist with dynamic time-of-day sky
+- High-contrast 10-foot HUD: speed, distance, time, watts, cadence, power zone, grade %
+- Local ride history and personal bests (SQLite/JSON)
+- D-pad / TV remote navigation and touch controls
+- Stubbed trait boundaries for Phase 2+ social and economy features
 
-## Getting Started
+## Goals
 
-Clone the repository and install any dependencies:
-
-```bash
-git clone <repo-url>
-cd my-project
-```
-
-Then follow the setup steps below.
-
-## Usage
-
-Describe how to use the project here.
-
-```bash
-# example command
-```
+- Median time to first pedal stroke < 60 seconds from cold launch
+- >= 90% BLE FTMS pairing success on first try without restart
+- >= 80% of started rides complete cleanly without crash, OOM, or thermal shutdown
 
 ## Project Structure
 
+See `docs/prd.md#12-suggested-file-structure` for the full layout. In brief:
+
 ```
-my-project/
-├── README.md
-└── .gitignore
+solride/
+├── docs/                 # PRD, HLD, and ADRs
+├── core_rs/              # Shared Rust GDExtension workspace (physics, FTMS, storage)
+├── platform_shims/       # Kotlin + Swift BLE bridges
+└── godot_app/            # Godot 4 scenes, UI, themes
 ```
 
-## License
+## Docs
 
-No license yet. Add one before publishing, for example MIT, Apache-2.0, or GPL-3.0.
+- `docs/prd.md` — Product Requirements Document
+- `docs/hld.md` — High-Level Design (placeholder)
+- `docs/adr/README.md` — Architecture Decision Records index
+- `AGENTS.md` — Instructions for AI agents working in this repo
 
-## Contributing
+## Getting Started
 
-Issues and pull requests are welcome. Describe the contribution process here.
+The MVP builds on Godot 4.3+ with Rust via GDExtension. See `docs/prd.md#11-tech-stack-recommendation` for the full stack, and `docs/prd.md#15-rollout--next-steps` for the Week 1 technical spike plan.
+
+No accounts, no backend, no cloud sync — everything runs offline from the app package.
