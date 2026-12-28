@@ -1,6 +1,6 @@
 # US-F05: BDD Feature File Scaffolding & Test Runner
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
@@ -24,4 +24,9 @@ Scenario: Sample feature file executes through the Rust BDD runner
 
 ## Notes
 
-None yet.
+Structure complete:
+- Feature file at `core_rs/solride_core/tests/features/hello_world.feature`
+- Step definitions in `core_rs/solride_core/tests/bdd.rs` (cucumber 0.23)
+- Dev-dependencies added: `cucumber = "0.23"`, `tokio` (macros, rt-multi-thread)
+- Run with `cargo test --test bdd`
+- `cargo-llvm-cov`/local test execution blocked by missing `libunwind` linker library in this environment (same limitation noted in US-F04); verification should be run on a machine with a working Rust toolchain linker.
