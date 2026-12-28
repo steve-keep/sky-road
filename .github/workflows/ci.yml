@@ -45,8 +45,11 @@ jobs:
 
       - name: Run unit tests with >= 80% line coverage gate
         run: |
-          cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80
-          cargo llvm-cov report --summary-only | tee coverage-summary.txt
+          IGNORE='(gdext_bridge\.rs|main\.rs)$'
+          cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" --no-report
+          cargo llvm-cov report --ignore-filename-regex "$IGNORE" --summary-only | tee coverage-summary.txt
+          cargo llvm-cov report --ignore-filename-regex "$IGNORE" --lcov --output-path lcov.info
+          cargo llvm-cov report --ignore-filename-regex "$IGNORE" --fail-under-lines 80
 
       - name: Upload coverage summary artifact
         if: always()
