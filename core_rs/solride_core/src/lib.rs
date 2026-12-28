@@ -17,6 +17,7 @@ struct SolRideCore {}
 #[godot_api]
 impl INode for SolRideCore {}
 
+#[allow(clippy::result_large_err)]
 #[godot_api]
 impl SolRideCore {
     #[func]
