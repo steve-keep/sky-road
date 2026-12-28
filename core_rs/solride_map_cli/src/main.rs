@@ -1,5 +1,8 @@
 fn cli_banner() -> String {
-    format!("solride_map_cli scaffold ({})", solride_core::hello_solride())
+    format!(
+        "solride_map_cli scaffold ({})",
+        solride_core::hello_solride()
+    )
 }
 
 fn main() {
