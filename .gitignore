@@ -33,3 +33,6 @@ Thumbs.db
 # SolRide build artifacts
 *.bin
 *.pck
+
+# AndroidHarness runtime (not project source)
+.harness/
