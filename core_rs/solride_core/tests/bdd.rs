@@ -19,13 +19,21 @@ fn repo_root() -> PathBuf {
 #[given("a feature file at {string}")]
 fn feature_file_exists(_world: &mut HelloState, path: String) {
     let full = repo_root().join(&path);
-    assert!(full.is_file(), "Expected feature file at {}", full.display());
+    assert!(
+        full.is_file(),
+        "Expected feature file at {}",
+        full.display()
+    );
 }
 
 #[given("matching step definitions in {string}")]
 fn step_definitions_exist(_world: &mut HelloState, path: String) {
     let full = repo_root().join(&path);
-    assert!(full.is_file(), "Expected step definitions at {}", full.display());
+    assert!(
+        full.is_file(),
+        "Expected step definitions at {}",
+        full.display()
+    );
 }
 
 #[when("I run {string}")]

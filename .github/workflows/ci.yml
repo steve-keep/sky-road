@@ -60,7 +60,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Run BDD test suite
-        run: cargo test --test bdd
+        run: cargo test -p solride_core --test bdd
 
       - name: Check sqlite feature compilation
         run: cargo check -p solride_core --features sqlite
@@ -84,6 +84,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0"
 
       - name: Build placeholder AAR and run unit tests
         run: ./gradlew assembleRelease testDebugUnitTest
