@@ -1,5 +1,5 @@
-# Coverage gate documented per US-F04:
-# cargo llvm-cov --workspace --fail-under-lines 80
+# Coverage gate documented per US-F04 (matches .github/workflows/ci.yml):
+# cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\.rs|main\.rs)$' --fail-under-lines 80
 
 [alias]
-cov = "llvm-cov --workspace --fail-under-lines 80"
+cov = ["llvm-cov", "--workspace", "--ignore-filename-regex", "(gdext_bridge\\.rs|main\\.rs)$", "--fail-under-lines", "80"]

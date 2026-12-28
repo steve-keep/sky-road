@@ -28,7 +28,6 @@ Scenario: Coverage failure blocks the check
 
 ## Notes
 
-Structure complete:
-- Unit test `hello_returns_correct_string()` verifies `hello_solride()` in `solride_core/src/lib.rs`
-- Coverage gate documented in `core_rs/.cargo/config.toml`: `cargo llvm-cov --workspace --fail-under-lines 80`
-- `cargo-llvm-cov` not installed in this environment; local test execution blocked by noexec shared storage (build scripts/test binaries cannot run). Verification should be run on a machine with exec-capable storage and `cargo-llvm-cov` installed.
+- Unit tests cover pure Rust code in `solride_core/src/lib.rs` (`hello_returns_correct_string`) and `solride_map_cli/src/lib.rs` (`banner_includes_core_greeting`).
+- Coverage gate is configured via the `cargo cov` alias in `core_rs/.cargo/config.toml` and enforced in `.github/workflows/ci.yml` (`--ignore-filename-regex '(gdext_bridge\.rs|main\.rs)$' --fail-under-lines 80`), with `coverage-summary.txt` and `lcov.info` uploaded as artifacts.
+- `cargo`/`cargo-llvm-cov` are not installed in this container, so the updated `--ignore-filename-regex` gate awaits verification on the next GitHub Actions run.

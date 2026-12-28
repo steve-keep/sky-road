@@ -60,18 +60,25 @@ solride/
 
 ### Build & Test
 
+Run all local checks in a single command from the repo root:
+
 ```bash
-# Rust core: format, lint, test, and coverage
+(cd core_rs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\.rs|main\.rs)$' --fail-under-lines 80 && cargo test -p solride_core --test bdd && cargo check -p solride_core --features sqlite) && (cd platform_shims/android_ble && ./gradlew assembleRelease testDebugUnitTest)
+```
+
+Or run each step individually:
+
+```bash
+# Rust core: format, lint, coverage gate (>= 80% pure Rust lines), BDD, and sqlite feature check
+cd core_rs
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo llvm-cov --workspace --fail-under-lines 80
-
-# BDD scenarios
-cargo test --test bdd
+cargo cov
+cargo test -p solride_core --test bdd
+cargo check -p solride_core --features sqlite
 
 # Android BLE shim (Kotlin AAR)
-cd platform_shims/android_ble && ./gradlew assembleRelease
+cd ../platform_shims/android_ble && ./gradlew assembleRelease testDebugUnitTest
 ```
 
 The MVP builds on Godot 4.3+ with Rust via GDExtension. See `docs/prd.md#11-tech-stack-recommendation` for the full stack, and `docs/prd.md#15-rollout--next-steps` for the Week 1 technical spike plan.

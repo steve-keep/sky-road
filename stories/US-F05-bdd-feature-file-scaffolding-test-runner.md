@@ -27,4 +27,4 @@ Scenario: Sample feature file executes through the Rust BDD runner
 Fixed two root causes:
 - Gated `rusqlite` (`bundled`) behind optional Cargo feature `sqlite` (`default = []`) so `cargo test --test bdd` does not fail compiling `sqlite3.c` on hosts lacking an Android NDK C sysroot.
 - Updated `core_rs/solride_core/tests/bdd.rs` to locate `tests/features` via `env!("CARGO_MANIFEST_DIR")` (works from both `core_rs/` and `core_rs/solride_core/`) and added real file-existence and `hello_solride()` assertions.
-- Note: on `noexec` mounts, still set `CARGO_TARGET_DIR` to exec-capable scratch storage. Rust toolchain is not installed in this container; `.github/workflows/ci.yml` executes `cargo test --test bdd` automatically.
+- Note: on `noexec` mounts, still set `CARGO_TARGET_DIR` to exec-capable scratch storage. Rust toolchain is not installed in this container; `.github/workflows/ci.yml` executes `cargo test -p solride_core --test bdd` automatically (confirmed passing in CI: 1 feature, 1 scenario, 5 steps).

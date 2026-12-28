@@ -2,6 +2,8 @@ name: Release Android Scaffold APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -10,6 +12,10 @@ on:
         description: "Release tag to publish (e.g. v0.0.1-scaffold)"
         required: false
         default: "v0.0.1-scaffold"
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -30,11 +36,21 @@ jobs:
 
       - name: Resolve release tag
         id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "name=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "name=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            echo "name=${REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            SHORT_SHA="${COMMIT_SHA::7}"
+            echo "name=${REF_NAME}-${RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Install Rust toolchain with Android ARM64 target
@@ -145,6 +161,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
           name: "SolRide Mallorca Scaffold (${{ steps.tag.outputs.name }})"
           prerelease: true
           generate_release_notes: true

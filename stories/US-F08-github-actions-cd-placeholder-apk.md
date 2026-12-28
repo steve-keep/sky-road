@@ -16,7 +16,7 @@
 Feature: Placeholder Android APK build and release pipeline
 
 Scenario: Release workflow builds and publishes an Android APK
-- Given a version tag (e.g., "v0.0.1-scaffold") is pushed OR the workflow is triggered via "workflow_dispatch"
+- Given a push to "main", a version tag (e.g., "v0.0.1-scaffold"), OR a manual "workflow_dispatch" trigger
 - When GitHub Actions runs ".github/workflows/release-android.yml"
 - Then it cross-compiles "solride_core" for "aarch64-linux-android"
 - And it exports the Godot 4.3+ project as a debug/placeholder Android APK using Godot headless export
@@ -30,4 +30,4 @@ Scenario: Placeholder APK launches on Android
 
 ## Notes
 
-Added `.github/workflows/release-android.yml` triggered by `v*` tags or `workflow_dispatch`. Cross-compiles `solride_core` for `aarch64-linux-android` via `cargo-ndk`, builds `platform_shims/android_ble`, installs Godot 4.3 headless + Android export templates, generates a debug keystore + `export_presets.cfg`, exports `solride-mallorca-scaffold.apk`, and publishes a prerelease GitHub Release via `softprops/action-gh-release@v2`.
+Added `.github/workflows/release-android.yml` triggered by pushes to `main` (publishes under `main-<run_number>-<short_sha>` so the tag never collides with the `main` branch ref), `v*` tags, or `workflow_dispatch`. Cross-compiles `solride_core` for `aarch64-linux-android` via `cargo-ndk`, builds `platform_shims/android_ble`, installs Godot 4.3 headless + Android export templates, generates a debug keystore + `export_presets.cfg`, exports `solride-mallorca-scaffold.apk`, and publishes a prerelease GitHub Release via `softprops/action-gh-release@v2`.
