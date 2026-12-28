@@ -16,7 +16,7 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-#[given("a feature file at {string}")]
+#[given(expr = "a feature file at {string}")]
 fn feature_file_exists(_world: &mut HelloState, path: String) {
     let full = repo_root().join(&path);
     assert!(
@@ -26,7 +26,7 @@ fn feature_file_exists(_world: &mut HelloState, path: String) {
     );
 }
 
-#[given("matching step definitions in {string}")]
+#[given(expr = "matching step definitions in {string}")]
 fn step_definitions_exist(_world: &mut HelloState, path: String) {
     let full = repo_root().join(&path);
     assert!(
@@ -36,13 +36,13 @@ fn step_definitions_exist(_world: &mut HelloState, path: String) {
     );
 }
 
-#[when("I run {string}")]
+#[when(expr = "I run {string}")]
 fn run_bdd(world: &mut HelloState, command: String) {
     world.last_command = Some(command);
     world.greeting = Some(hello_solride());
 }
 
-#[then("the runner executes the {string} scenario")]
+#[then(expr = "the runner executes the {string} scenario")]
 fn runner_executes(world: &mut HelloState, _name: String) {
     assert!(world.last_command.is_some(), "BDD command was recorded");
 }

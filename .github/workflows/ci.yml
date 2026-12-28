@@ -45,9 +45,8 @@ jobs:
 
       - name: Run unit tests with >= 80% line coverage gate
         run: |
-          cargo llvm-cov --workspace --fail-under-lines 80 --lcov --output-path lcov.info
-          cargo llvm-cov report --summary-only > coverage-summary.txt
-          cat coverage-summary.txt
+          cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80
+          cargo llvm-cov report --summary-only | tee coverage-summary.txt
 
       - name: Upload coverage summary artifact
         if: always()
