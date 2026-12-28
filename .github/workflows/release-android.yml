@@ -72,7 +72,7 @@ jobs:
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 build-tools;36.0.0 ndk;${{ env.ANDROID_NDK_VERSION }}"
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 build-tools;34.0.0 ndk;${{ env.ANDROID_NDK_VERSION }}"
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
@@ -85,6 +85,10 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}
         run: |
           cargo ndk -t arm64-v8a -o ../godot_app/addons/solride_core/android build -p solride_core --release
+
+      - name: Build Linux host solride_core for Godot import
+        working-directory: core_rs
+        run: cargo build -p solride_core
 
       - name: Build Android BLE shim AAR
         working-directory: platform_shims/android_ble
@@ -164,7 +168,7 @@ jobs:
         run: |
           mkdir -p dist
           godot --headless --path godot_app --import
-          godot --headless --path godot_app --export-debug "Android" "../dist/${APK_NAME}"
+          godot --headless --verbose --path godot_app --export-debug "Android" "../dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
 
       - name: Upload APK workflow artifact

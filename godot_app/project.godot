@@ -1,4 +1,6 @@
-# SolRide Mallorca — project.godot
+; SolRide Mallorca — project.godot
+
+config_version=5
 
 [application]
 
@@ -11,6 +13,7 @@ config/icon="res://icon.svg"
 [rendering]
 
 renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
 
 [display]
 
