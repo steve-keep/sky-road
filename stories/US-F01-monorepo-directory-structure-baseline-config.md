@@ -1,6 +1,6 @@
 # US-F01: Monorepo Directory Structure & Baseline Config
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 

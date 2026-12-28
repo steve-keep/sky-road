@@ -43,10 +43,36 @@ solride/
 
 - `docs/prd.md` — Product Requirements Document
 - `docs/hld.md` — High-Level Design (placeholder)
-- `docs/adr/README.md` — Architecture Decision Records index
+- `docs/ADR/README.md` — Architecture Decision Records index
 - `AGENTS.md` — Instructions for AI agents working in this repo
 
 ## Getting Started
+
+### Prerequisites
+
+| Tool | Version |
+| --- | --- |
+| Rust (rustc + cargo) | 1.75+ (stable) |
+| Godot | 4.3+ (Mobile renderer) |
+| Android SDK | API 30+ (Android 11+) |
+| Android NDK | r26+ |
+| JDK | 17+ (for Gradle/Android builds) |
+
+### Build & Test
+
+```bash
+# Rust core: format, lint, test, and coverage
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo llvm-cov --workspace --fail-under-lines 80
+
+# BDD scenarios
+cargo test --test bdd
+
+# Android BLE shim (Kotlin AAR)
+cd platform_shims/android_ble && ./gradlew assembleRelease
+```
 
 The MVP builds on Godot 4.3+ with Rust via GDExtension. See `docs/prd.md#11-tech-stack-recommendation` for the full stack, and `docs/prd.md#15-rollout--next-steps` for the Week 1 technical spike plan.
 
