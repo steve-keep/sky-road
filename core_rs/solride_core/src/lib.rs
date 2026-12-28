@@ -1,3 +1,6 @@
+// Generated closures inside `godot::godot_api` return `godot::meta::error::CallError` (>= 176 bytes).
+#![allow(clippy::result_large_err)]
+
 pub mod challenges;
 pub mod ftms;
 pub mod physics;
@@ -17,7 +20,6 @@ struct SolRideCore {}
 #[godot_api]
 impl INode for SolRideCore {}
 
-#[allow(clippy::result_large_err)]
 #[godot_api]
 impl SolRideCore {
     #[func]
