@@ -1,6 +1,6 @@
 # US-F02: Rust Core Workspace & Module Stubs (`solride_core`)
 
-**Status:** InProgress
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
