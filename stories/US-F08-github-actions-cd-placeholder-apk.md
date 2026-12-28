@@ -1,6 +1,6 @@
 # US-F08: GitHub Actions CD — Placeholder Android APK to Releases
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
@@ -30,4 +30,4 @@ Scenario: Placeholder APK launches on Android
 
 ## Notes
 
-None yet.
+Added `.github/workflows/release-android.yml` triggered by `v*` tags or `workflow_dispatch`. Cross-compiles `solride_core` for `aarch64-linux-android` via `cargo-ndk`, builds `platform_shims/android_ble`, installs Godot 4.3 headless + Android export templates, generates a debug keystore + `export_presets.cfg`, exports `solride-mallorca-scaffold.apk`, and publishes a prerelease GitHub Release via `softprops/action-gh-release@v2`.

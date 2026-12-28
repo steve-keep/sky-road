@@ -1,6 +1,6 @@
 # US-F07: GitHub Actions CI — Lint, Tests, Coverage & BDD
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
@@ -31,4 +31,4 @@ Scenario: CI fails fast on any test or coverage regression
 
 ## Notes
 
-None yet.
+Added `.github/workflows/ci.yml` running `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo llvm-cov --workspace --fail-under-lines 80`, coverage artifact upload, `cargo test --test bdd`, `cargo check -p solride_core --features sqlite`, and the `platform_shims/android_ble` Gradle build/test job on every push/PR to `main`.

@@ -1,3 +1,5 @@
-# cargo llvm-cov is provided via `cargo install cargo-llvm-cov` (not a workspace dep).
-# The coverage gate is documented in US-F04; run as:
-#   cargo llvm-cov --workspace --fail-under-lines 80
+# Coverage gate documented per US-F04:
+# cargo llvm-cov --workspace --fail-under-lines 80
+
+[alias]
+cov = "llvm-cov --workspace --fail-under-lines 80"

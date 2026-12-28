@@ -1,15 +1,13 @@
 [configuration]
-
-entry_symbol = "gdext_initialize"
+entry_symbol = "gdext_rust_init"
 compatibility_minimum = 4.3
 
 [libraries]
-
-linux.debug.x86_64 = "res://bin/libsolride_core.linux.debug.x86_64.so"
-linux.release.x86_64 = "res://bin/libsolride_core.linux.release.x86_64.so"
-windows.debug.x86_64 = "res://bin/libsolride_core.windows.debug.x86_64.dll"
-windows.release.x86_64 = "res://bin/libsolride_core.windows.release.x86_64.dll"
-macos.debug = "res://bin/libsolride_core.macos.debug.dylib"
-macos.release = "res://bin/libsolride_core.macos.release.dylib"
-android.debug.arm64 = "res://bin/libsolride_core.android.debug.arm64-v8a.so"
-android.release.arm64 = "res://bin/libsolride_core.android.release.arm64-v8a.so"
+linux.debug.x86_64 = "res://../core_rs/target/debug/libsolride_core.so"
+linux.release.x86_64 = "res://../core_rs/target/release/libsolride_core.so"
+macos.debug = "res://../core_rs/target/debug/libsolride_core.dylib"
+macos.release = "res://../core_rs/target/release/libsolride_core.dylib"
+windows.debug.x86_64 = "res://../core_rs/target/debug/solride_core.dll"
+windows.release.x86_64 = "res://../core_rs/target/release/solride_core.dll"
+android.debug.arm64 = "res://addons/solride_core/android/arm64-v8a/libsolride_core.so"
+android.release.arm64 = "res://addons/solride_core/android/arm64-v8a/libsolride_core.so"

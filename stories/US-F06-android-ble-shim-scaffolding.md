@@ -1,6 +1,6 @@
 # US-F06: Android BLE Shim Scaffolding (Kotlin AAR)
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
@@ -23,4 +23,4 @@ Scenario: Kotlin library module builds a placeholder AAR
 
 ## Notes
 
-None yet.
+Implemented minimal Kotlin Android library module under `platform_shims/android_ble/` (`com.solride.ble.SolRideBleShim.hello()` returning `"BLE Shim Ready"`) with Gradle wrapper (`9.3.1`), AGP `9.1.1` built-in Kotlin, and JUnit verification test.

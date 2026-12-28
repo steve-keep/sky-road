@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-quality-gates:
+    name: Rust Lint, Coverage & BDD
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core_rs
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core_rs
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit tests with >= 80% line coverage gate
+        run: |
+          cargo llvm-cov --workspace --fail-under-lines 80 --lcov --output-path lcov.info
+          cargo llvm-cov report --summary-only > coverage-summary.txt
+          cat coverage-summary.txt
+
+      - name: Upload coverage summary artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-summary
+          path: |
+            core_rs/coverage-summary.txt
+            core_rs/lcov.info
+          if-no-files-found: warn
+
+      - name: Run BDD test suite
+        run: cargo test --test bdd
+
+      - name: Check sqlite feature compilation
+        run: cargo check -p solride_core --features sqlite
+
+  android-ble-shim:
+    name: Android BLE Shim AAR
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: platform_shims/android_ble
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build placeholder AAR and run unit tests
+        run: ./gradlew assembleRelease testDebugUnitTest

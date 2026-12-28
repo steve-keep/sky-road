@@ -6,15 +6,15 @@ Instructions for AI agents working in this repository.
 
 - `docs/prd.md` — Product Requirements Document: scope, goals, requirements, open questions.
 - `docs/hld.md` — High-Level Design: components, data flow, interfaces, trade-offs.
-- `docs/ADR/README.md` — index of Architecture Decision Records; decisions live in
-  `docs/ADR/YYYY-MM-DD-verb-phrase.md`.
+- `docs/adr/README.md` — index of Architecture Decision Records; decisions live in
+  `docs/adr/YYYY-MM-DD-verb-phrase.md`.
 
 ## Working rules
 
 - Read `docs/prd.md` and `docs/hld.md` before proposing changes that affect scope,
   architecture, or data flow.
-- Record significant architectural decisions as new ADRs in `docs/ADR/`, using the
-  naming conventions in `docs/ADR/README.md` (`YYYY-MM-DD-verb-phrase.md`), and update that index.
+- Record significant architectural decisions as new ADRs in `docs/adr/`, using the
+  naming conventions in `docs/adr/README.md` (`YYYY-MM-DD-verb-phrase.md`), and update that index.
 - Never rewrite an accepted ADR to change a decision; add a new ADR that supersedes it.
 - Keep placeholders honest: mark unfinished sections as TODOs instead of inventing
   requirements or design details.
@@ -25,4 +25,4 @@ Instructions for AI agents working in this repository.
 ## Current state
 
 Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 user stories under `stories/`, and
-8 accepted Architecture Decision Records under `docs/ADR/`.
+7 accepted Architecture Decision Records under `docs/adr/`.

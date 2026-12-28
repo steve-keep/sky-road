@@ -1,0 +1,6 @@
+{
+  "name": "SolRide Mallorca",
+  "description": "Zero-login, offline-first stylized indoor cycling game set on real-world Mallorca routes with BLE FTMS trainer support, virtual cadence demo mode, named climb segments, rolling 90-day consistency tracking, and monthly challenges.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

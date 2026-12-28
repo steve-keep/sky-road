@@ -29,4 +29,4 @@ Scenario: Formatting and linting pass by default
 
 ## Notes
 
-Structure complete — workspace `Cargo.toml`, both crates, all module stubs, and `hello_solride()` + test are in place. Local `cargo check`/`cargo clippy` execution blocked in this environment (noexec shared storage prevents build scripts/test binaries from running; `cargo-llvm-cov` not installed). Pure-std `cargo check` passed; verification on a proper dev machine recommended.
+All 9 required stub modules (`ftms`, `shifting`, `physics`, `segments`, `challenges`, `route_loader`, `storage`, `plugin_manifest`, `traits_future`) now exist under `core_rs/solride_core/src/` and are declared as `pub mod` in `lib.rs`. `rusqlite` (`bundled`) is gated behind an optional `sqlite` Cargo feature (`default = []`) so host builds/tests run without an Android NDK C sysroot. Local `cargo` execution is not installed in this container; CI (`.github/workflows/ci.yml`) runs full `fmt`, `clippy`, `llvm-cov`, `bdd`, and `--features sqlite` checks.

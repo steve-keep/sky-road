@@ -1,24 +1,25 @@
-# solride_core — GDExtension crate
-# Owns all portable logic: FTMS parsing, fixed-step physics, segment tracking, challenge evaluation,
-# binary route chunk loading, SQLite/JSON persistence, and future trait stubs.
-# Bridged to Godot 4.3+ via `gdext` plugin.
-
 [package]
 name = "solride_core"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "solride_core"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Gate bundled SQLite behind an explicit feature so unit and BDD tests run on
+# hosts without an Android NDK C sysroot (fixes libsqlite3-sys header failure).
+sqlite = ["dep:rusqlite"]
+
 [dependencies]
-godot = { version = "0.5", features = ["api-4-3"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-thiserror = "1.0"
-rusqlite = { version = "0.31", features = ["bundled"] }
+godot = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 
 [dev-dependencies]
 cucumber = "0.23"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "bdd"
+harness = false

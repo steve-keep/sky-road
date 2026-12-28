@@ -42,8 +42,8 @@ solride/
 ## Docs
 
 - `docs/prd.md` — Product Requirements Document
-- `docs/hld.md` — High-Level Design (placeholder)
-- `docs/ADR/README.md` — Architecture Decision Records index
+- `docs/hld.md` — High-Level Design (Draft v1.1)
+- `docs/adr/README.md` — Architecture Decision Records index
 - `AGENTS.md` — Instructions for AI agents working in this repo
 
 ## Getting Started

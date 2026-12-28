@@ -29,4 +29,4 @@ Scenario: Boot scene renders the Rust greeting
 
 ## Notes
 
-None yet.
+Added missing `godot_app/scenes/home_hub.tscn` matching `project.godot`'s `run/main_scene` and updated `godot_app/addons/solride_core.gdextension` with desktop and Android `arm64-v8a` library paths. Godot headless export verification runs in `.github/workflows/release-android.yml`.

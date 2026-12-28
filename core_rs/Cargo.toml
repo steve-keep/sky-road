@@ -1,9 +1,6 @@
 [workspace]
 members = [
-  "solride_core",
-  "solride_map_cli",
+    "solride_core",
+    "solride_map_cli",
 ]
-
-[workspace.package]
-version = "0.1.0"
-edition = "2021"
+resolver = "2"

@@ -1,3 +1,13 @@
+pub mod challenges;
+pub mod ftms;
+pub mod physics;
+pub mod plugin_manifest;
+pub mod route_loader;
+pub mod segments;
+pub mod shifting;
+pub mod storage;
+pub mod traits_future;
+
 use godot::prelude::*;
 
 #[derive(GodotClass)]
@@ -11,7 +21,7 @@ impl INode for SolRideCore {}
 impl SolRideCore {
     #[func]
     fn hello_solride(&self) -> GString {
-        "Hello from SolRide Core".into()
+        hello_solride().into()
     }
 }
 

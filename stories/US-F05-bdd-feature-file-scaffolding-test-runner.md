@@ -24,9 +24,7 @@ Scenario: Sample feature file executes through the Rust BDD runner
 
 ## Notes
 
-Structure complete:
-- Feature file at `core_rs/solride_core/tests/features/hello_world.feature`
-- Step definitions in `core_rs/solride_core/tests/bdd.rs` (cucumber 0.23)
-- Dev-dependencies added: `cucumber = "0.23"`, `tokio` (macros, rt-multi-thread)
-- Run with `cargo test --test bdd`
-- `cargo-llvm-cov`/local test execution blocked by missing `libunwind` linker library in this environment (same limitation noted in US-F04); verification should be run on a machine with a working Rust toolchain linker.
+Fixed two root causes:
+- Gated `rusqlite` (`bundled`) behind optional Cargo feature `sqlite` (`default = []`) so `cargo test --test bdd` does not fail compiling `sqlite3.c` on hosts lacking an Android NDK C sysroot.
+- Updated `core_rs/solride_core/tests/bdd.rs` to locate `tests/features` via `env!("CARGO_MANIFEST_DIR")` (works from both `core_rs/` and `core_rs/solride_core/`) and added real file-existence and `hello_solride()` assertions.
+- Note: on `noexec` mounts, still set `CARGO_TARGET_DIR` to exec-capable scratch storage. Rust toolchain is not installed in this container; `.github/workflows/ci.yml` executes `cargo test --test bdd` automatically.
