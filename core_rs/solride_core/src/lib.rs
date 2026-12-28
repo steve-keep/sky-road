@@ -1,4 +1,4 @@
-use gdext::prelude::*;
+use godot::prelude::*;
 
 #[derive(GodotClass)]
 #[class(base = Node)]

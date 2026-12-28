@@ -1,12 +1,9 @@
-# Cargo workspace configuration
-
 [workspace]
 members = [
   "solride_core",
   "solride_map_cli",
 ]
 
-[package]
-name = "solride"
+[workspace.package]
 version = "0.1.0"
 edition = "2021"

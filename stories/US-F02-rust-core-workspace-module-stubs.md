@@ -29,4 +29,4 @@ Scenario: Formatting and linting pass by default
 
 ## Notes
 
-None yet.
+Structure complete — workspace `Cargo.toml`, both crates, all module stubs, and `hello_solride()` + test are in place. Local `cargo check`/`cargo clippy` execution blocked in this environment (noexec shared storage prevents build scripts/test binaries from running; `cargo-llvm-cov` not installed). Pure-std `cargo check` passed; verification on a proper dev machine recommended.
