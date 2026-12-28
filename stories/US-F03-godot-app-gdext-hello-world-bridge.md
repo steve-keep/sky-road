@@ -1,6 +1,6 @@
 # US-F03: Godot 4.3+ App & `gdext` "Hello World" Bridge
 
-**Status:** ToDo
+**Status:** Done
 
 **Epic:** Project Setup & Foundation Scaffolding (Sprint 1)
 
