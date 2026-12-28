@@ -11,7 +11,7 @@ pub mod traits_future;
 use godot::prelude::*;
 
 #[derive(GodotClass)]
-#[class(base = Node)]
+#[class(init, base = Node)]
 struct SolRideCore {}
 
 #[godot_api]
