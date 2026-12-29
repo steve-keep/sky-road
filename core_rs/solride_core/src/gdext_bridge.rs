@@ -10,13 +10,13 @@ use godot::prelude::*;
 
 fn device_to_dict(device: &TrainerDevice) -> Dictionary {
     dict! {
-        "id" => device.id.as_str(),
-        "name" => device.name.as_str(),
-        "display_name" => device.display_name(crate::ftms::MAX_DISPLAY_NAME_CHARS),
-        "rssi_dbm" => device.rssi_dbm,
-        "signal_bars" => device.signal_bars(),
-        "supports_ftms" => device.supports_ftms,
-        "supports_sim_grade" => device.supports_sim_grade,
+        "id": device.id.as_str(),
+        "name": device.name.as_str(),
+        "display_name": device.display_name(crate::ftms::MAX_DISPLAY_NAME_CHARS),
+        "rssi_dbm": device.rssi_dbm,
+        "signal_bars": device.signal_bars(),
+        "supports_ftms": device.supports_ftms,
+        "supports_sim_grade": device.supports_sim_grade,
     }
 }
 
@@ -36,17 +36,17 @@ fn trainer_state_to_dict(fsm: &TrainerFsm) -> Dictionary {
         devices.push(&device_to_dict(dev));
     }
     dict! {
-        "kind" => fsm.status_kind(),
-        "label" => fsm.status_label(),
-        "device_id" => device_id,
-        "device_name" => device_name,
-        "signal_bars" => fsm.signal_bars(),
-        "is_demo" => fsm.is_demo_mode(),
-        "can_start_ride" => fsm.can_start_ride(),
-        "scan_timeout_s" => fsm.scan_timeout_s(),
-        "reconnect_attempt" => fsm.reconnect_attempt(),
-        "error" => fsm.last_error().unwrap_or(""),
-        "devices" => devices,
+        "kind": fsm.status_kind(),
+        "label": fsm.status_label(),
+        "device_id": device_id,
+        "device_name": device_name,
+        "signal_bars": fsm.signal_bars(),
+        "is_demo": fsm.is_demo_mode(),
+        "can_start_ride": fsm.can_start_ride(),
+        "scan_timeout_s": fsm.scan_timeout_s(),
+        "reconnect_attempt": fsm.reconnect_attempt(),
+        "error": fsm.last_error().unwrap_or(""),
+        "devices": devices,
     }
 }
 
@@ -54,13 +54,13 @@ fn route_to_dict(route: &RouteMeta) -> Dictionary {
     let mut segments = Array::<Dictionary>::new();
     for seg in &route.segments {
         let seg_dict = dict! {
-            "id" => seg.id.as_str(),
-            "route_id" => seg.route_id.as_str(),
-            "name" => seg.name.as_str(),
-            "start_dist_m" => seg.start_dist_m,
-            "end_dist_m" => seg.end_dist_m,
-            "elevation_gain_m" => seg.elevation_gain_m,
-            "avg_grade_pct" => seg.avg_grade_pct,
+            "id": seg.id.as_str(),
+            "route_id": seg.route_id.as_str(),
+            "name": seg.name.as_str(),
+            "start_dist_m": seg.start_dist_m,
+            "end_dist_m": seg.end_dist_m,
+            "elevation_gain_m": seg.elevation_gain_m,
+            "avg_grade_pct": seg.avg_grade_pct,
         };
         segments.push(&seg_dict);
     }
@@ -68,25 +68,25 @@ fn route_to_dict(route: &RouteMeta) -> Dictionary {
     let mut profile = Array::<Dictionary>::new();
     for pt in &route.elevation_profile {
         let pt_dict = dict! {
-            "dist_m" => pt.dist_m,
-            "elevation_m" => pt.elevation_m,
-            "grade_pct" => pt.grade_pct,
+            "dist_m": pt.dist_m,
+            "elevation_m": pt.elevation_m,
+            "grade_pct": pt.grade_pct,
         };
         profile.push(&pt_dict);
     }
 
     dict! {
-        "id" => route.id.as_str(),
-        "name" => route.name.as_str(),
-        "distance_m" => route.distance_m,
-        "elevation_gain_m" => route.elevation_gain_m,
-        "avg_grade_pct" => route.avg_grade_pct,
-        "max_grade_pct" => route.max_grade_pct,
-        "difficulty" => route.difficulty.as_str(),
-        "asset_bundle_path" => route.asset_bundle_path.as_str(),
-        "osm_attribution" => route.osm_attribution.as_str(),
-        "segments" => segments,
-        "elevation_profile" => profile,
+        "id": route.id.as_str(),
+        "name": route.name.as_str(),
+        "distance_m": route.distance_m,
+        "elevation_gain_m": route.elevation_gain_m,
+        "avg_grade_pct": route.avg_grade_pct,
+        "max_grade_pct": route.max_grade_pct,
+        "difficulty": route.difficulty.as_str(),
+        "asset_bundle_path": route.asset_bundle_path.as_str(),
+        "osm_attribution": route.osm_attribution.as_str(),
+        "segments": segments,
+        "elevation_profile": profile,
     }
 }
 
