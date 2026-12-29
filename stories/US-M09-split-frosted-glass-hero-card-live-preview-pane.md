@@ -1,6 +1,6 @@
 # US-M09: Split Frosted-Glass Hero Card & Live Route Preview Pane
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu Visual Polish (Sprint 2b)  
 **Area:** Godot UI / Shaders  
 **Size:** M  

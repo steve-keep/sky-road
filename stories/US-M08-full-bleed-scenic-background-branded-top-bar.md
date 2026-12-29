@@ -1,6 +1,6 @@
 # US-M08: Full-Bleed Scenic Background & Branded Top Bar
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu Visual Polish (Sprint 2b)  
 **Area:** Godot UI / Art Integration  
 **Size:** M  

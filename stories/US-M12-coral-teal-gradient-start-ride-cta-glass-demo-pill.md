@@ -1,6 +1,6 @@
 # US-M12: Coral-to-Teal Gradient Start Ride CTA & Glass Demo Pill
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu Visual Polish (Sprint 2b)  
 **Area:** Godot UI  
 **Size:** S  

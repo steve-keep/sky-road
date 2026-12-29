@@ -6,7 +6,7 @@ Instructions for AI agents working in this repository.
 
 - `docs/prd.md` — Product Requirements Document: scope, goals, requirements, open questions.
 - `docs/hld.md` — High-Level Design: components, data flow, interfaces, trade-offs.
-- `docs/design-system.md` — SolRide 10-Foot Design Language System (DLS v2): TV-safe color tokens, typography, spacing, focus graph, and component specs; implemented as `godot_app/themes/solride_tv_10ft.tres` and the `hud_theme` plugin contract.
+- `docs/design-system.md` — SolRide 10-Foot Design Language System (DLS v3 — Sunset Glassmorphism): TV-safe color tokens, typography, spacing, focus graph, and component specs; implemented as `godot_app/themes/solride_tv_10ft.tres`, `godot_app/shaders/*.gdshader`, and `godot_app/scripts/design_tokens.gd`.
 - `docs/adr/README.md` — index of Architecture Decision Records; decisions live in
   `docs/adr/YYYY-MM-DD-verb-phrase.md`.
 
@@ -25,4 +25,4 @@ Instructions for AI agents working in this repository.
 
 ## Current state
 
-Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 (`US-F01`–`US-F08`) and Sprint 2 (`US-M01`–`US-M07`) user stories under `stories/`, the design system at `docs/design-system.md`, and 10 accepted Architecture Decision Records under `docs/adr/`.
+Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 (`US-F01`–`US-F08`), Sprint 2 (`US-M01`–`US-M07`), and Sprint 2b (`US-M08`–`US-M12`) user stories under `stories/`, the design system at `docs/design-system.md` (DLS v3), and 10 accepted Architecture Decision Records under `docs/adr/`.

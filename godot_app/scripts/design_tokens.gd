@@ -1,12 +1,14 @@
 extends RefCounted
 class_name DesignTokens
 
-# Centralized semantic tokens matching docs/design-system.md (DLS v2).
+# Centralized semantic tokens matching docs/design-system.md (DLS v3 — Sunset Glassmorphism).
 # Keeps scenes free of scattered hardcoded hex strings and doubles as the hud_theme contract.
 
+# 5% TV overscan safe-area inset at 1920x1080
 const SAFE_MARGIN_X: int = 96
 const SAFE_MARGIN_Y: int = 54
 
+# 4px spacing scale
 const SPACE_XS: int = 4
 const SPACE_SM: int = 8
 const SPACE_MD: int = 16
@@ -14,36 +16,138 @@ const SPACE_LG: int = 24
 const SPACE_XL: int = 32
 const SPACE_2XL: int = 48
 
+# Corner radius tokens
 const RADIUS_SM: int = 8
 const RADIUS_MD: int = 16
+const RADIUS_LG: int = 24
 const RADIUS_PILL: int = 999
 
-const TYPE_DISPLAY: int = 56
-const TYPE_HEADING: int = 36
-const TYPE_METRIC_LG: int = 44
-const TYPE_BODY: int = 24
-const TYPE_CAPTION: int = 18
+# Typography scale (1080p TV reference — no thin weights)
+const TYPE_DISPLAY: int = 44
+const TYPE_HEADING: int = 26
+const TYPE_METRIC_LG: int = 28
+const TYPE_BODY: int = 20
+const TYPE_CAPTION: int = 15
 
-const SURFACE_CANVAS := Color("#0F1419")
-const SURFACE_PILL := Color("#161E26E6")
-const SURFACE_CARD := Color("#1E2933")
-const SURFACE_CARD_FOCUS := Color("#273542")
-const SURFACE_CARD_PRESSED := Color("#141C23")
+# Surfaces & glass tokens
+const GLASS_HERO := Color("#1A222BA8")
+const GLASS_CARD := Color("#1A222BCC")
+const GLASS_CARD_FOCUS := Color("#222E3AE6")
+const GLASS_PILL := Color("#1F2833B3")
+const GLASS_BORDER := Color("#FFFFFF2E")
+const SCRIM_BACKDROP := Color("#0F141940")
 const SCRIM_MODAL := Color("#0B0F14CC")
-const BORDER_SUBTLE := Color("#2E3E4E")
 
-const TEXT_PRIMARY := Color("#F4F7FA")
-const TEXT_MUTED := Color("#A8B6C4")
-const TEXT_ON_ACCENT := Color("#0B1418")
+# Brand, accent & gradient tokens
+const BRAND_CORAL := Color("#FF6B6B")
+const BRAND_CORAL_LIGHT := Color("#FF7A7A")
+const BRAND_CORAL_RING := Color("#FF8A8A")
+const BRAND_AMBER := Color("#FFAD5B")
+const BRAND_MINT := Color("#2EC4B6")
+const BRAND_TEAL := Color("#1EB9B0")
+const BRAND_PURPLE := Color("#7B61FF")
 
-const ACCENT_FOCUS := Color("#FFD166")
-const ACCENT_CTA := Color("#2EC4B6")
-const ACCENT_CTA_FOCUS := Color("#4CE0D2")
+# Difficulty badge fills
+const DIFF_EASY := Color("#2EC4B6")
+const DIFF_MODERATE := Color("#F59E0B")
+const DIFF_HARD := Color("#EF4444")
+const DIFF_EPIC := Color("#7C3AED")
 
+# Typography tokens
+const TEXT_PRIMARY := Color("#F8FAFC")
+const TEXT_MUTED := Color("#CBD5E1")
+const TEXT_ON_LIGHT := Color("#0F172A")
+const TEXT_ON_ACCENT := Color("#0F172A")
+
+# Semantic status tokens
 const STATUS_CONNECTED := Color("#3DDC97")
 const STATUS_DEMO := Color("#56CFE1")
 const STATUS_WARNING := Color("#FF9F1C")
 const STATUS_ERROR := Color("#FF5D5D")
+
+# Compatibility aliases used by shared modals/overlays/placeholder scenes
+const SURFACE_CANVAS := Color("#0F1419")
+const SURFACE_PILL := GLASS_PILL
+const SURFACE_CARD := GLASS_CARD
+const SURFACE_CARD_FOCUS := GLASS_CARD_FOCUS
+const SURFACE_CARD_PRESSED := Color("#141C23E6")
+const BORDER_SUBTLE := GLASS_BORDER
+const ACCENT_FOCUS := BRAND_MINT
+const ACCENT_CTA := BRAND_MINT
+const ACCENT_CTA_FOCUS := Color("#4CE0D2")
+
+# Shared shader resources
+const SHADER_FROSTED_GLASS: String = "res://shaders/frosted_glass.gdshader"
+const SHADER_ROUNDED_IMAGE: String = "res://shaders/rounded_image.gdshader"
+const SHADER_GRADIENT_PILL: String = "res://shaders/gradient_pill.gdshader"
+
+# Branded art asset paths
+const ASSET_LOGO: String = "res://assets/branding/solride_logo.png"
+const ASSET_AVATAR: String = "res://assets/branding/rider_avatar.png"
+
+
+static func difficulty_color(difficulty: String) -> Color:
+	match difficulty.to_upper():
+		"EASY":
+			return DIFF_EASY
+		"MODERATE":
+			return DIFF_MODERATE
+		"HARD":
+			return DIFF_HARD
+		"EPIC":
+			return DIFF_EPIC
+		_:
+			return BRAND_MINT
+
+
+static func route_backdrop_path(route_id: String) -> String:
+	match route_id:
+		"coastal_intro":
+			return "res://assets/backgrounds/coastal_intro_bg.jpg"
+		"coll_de_soller":
+			return "res://assets/routes/coll_de_soller.jpg"
+		"cap_de_formentor":
+			return "res://assets/routes/cap_de_formentor.jpg"
+		"sa_calobra":
+			return "res://assets/routes/sa_calobra.jpg"
+		_:
+			return "res://assets/backgrounds/coastal_intro_bg.jpg"
+
+
+static func route_preview_path(route_id: String) -> String:
+	match route_id:
+		"coastal_intro":
+			return "res://assets/routes/coastal_intro.jpg"
+		"coll_de_soller":
+			return "res://assets/routes/coll_de_soller.jpg"
+		"cap_de_formentor":
+			return "res://assets/routes/cap_de_formentor.jpg"
+		"sa_calobra":
+			return "res://assets/routes/sa_calobra.jpg"
+		_:
+			return "res://assets/routes/coastal_intro.jpg"
+
+
+static func route_location_tag(route_id: String) -> String:
+	match route_id:
+		"coastal_intro":
+			return "Scenic Coastline • Mallorca"
+		"coll_de_soller":
+			return "Olive-Grove Switchbacks • Mallorca"
+		"cap_de_formentor":
+			return "Coastal Cliff Lighthouse • Mallorca"
+		"sa_calobra":
+			return "Gorge Hairpin Ascent • Mallorca"
+		_:
+			return "Mallorca • Spain"
+
+
+static func estimate_ride_minutes(route: Dictionary) -> int:
+	var dist_km := float(route.get("distance_m", 0.0)) / 1000.0
+	var elev_m := float(route.get("elevation_gain_m", 0.0))
+	if dist_km <= 0.0:
+		return 0
+	return maxi(1, int(round(dist_km * 2.38 + elev_m * 0.01)))
 
 
 static func make_stylebox(
@@ -72,49 +176,90 @@ static func make_stylebox(
 	return sb
 
 
+static func make_empty_stylebox(pad_x: int = 0, pad_y: int = 0) -> StyleBoxEmpty:
+	var sb := StyleBoxEmpty.new()
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	return sb
+
+
+static func attach_glass_shader(
+	target: ColorRect,
+	tint: Color,
+	radii: Vector4,
+	border_w: float = 1.0,
+	border_col: Color = GLASS_BORDER,
+	blur_lod: float = 2.4,
+	spread_px: float = 3.5
+) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload(SHADER_FROSTED_GLASS)
+	mat.set_shader_parameter("tint_color", tint)
+	mat.set_shader_parameter("corner_radii", radii)
+	mat.set_shader_parameter("border_width", border_w)
+	mat.set_shader_parameter("border_color", border_col)
+	mat.set_shader_parameter("border_color_end", border_col)
+	mat.set_shader_parameter("use_gradient_border", false)
+	mat.set_shader_parameter("blur_lod", blur_lod)
+	mat.set_shader_parameter("blur_spread_px", spread_px)
+	target.color = Color.WHITE
+	target.material = mat
+	target.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target.resized.connect(func() -> void:
+		mat.set_shader_parameter("panel_size", target.size)
+	)
+	mat.set_shader_parameter("panel_size", target.size)
+	return mat
+
+
 static func apply_primary_button_style(btn: Button) -> void:
 	btn.add_theme_stylebox_override(
 		"normal",
-		make_stylebox(ACCENT_CTA, ACCENT_CTA, 0, RADIUS_PILL, SPACE_XL, SPACE_MD)
+		make_stylebox(BRAND_MINT, Color.TRANSPARENT, 0, RADIUS_PILL, SPACE_XL, SPACE_MD)
 	)
 	btn.add_theme_stylebox_override(
 		"hover",
-		make_stylebox(ACCENT_CTA_FOCUS, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_XL, SPACE_MD, 2)
+		make_stylebox(ACCENT_CTA_FOCUS, Color.WHITE, 3, RADIUS_PILL, SPACE_XL, SPACE_MD, 2)
 	)
 	btn.add_theme_stylebox_override(
 		"focus",
-		make_stylebox(ACCENT_CTA_FOCUS, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_XL, SPACE_MD, 2)
+		make_stylebox(ACCENT_CTA_FOCUS, Color.WHITE, 3, RADIUS_PILL, SPACE_XL, SPACE_MD, 2)
 	)
 	btn.add_theme_stylebox_override(
 		"pressed",
-		make_stylebox(SURFACE_CARD_PRESSED, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_XL, SPACE_MD)
+		make_stylebox(BRAND_TEAL, BRAND_CORAL_LIGHT, 3, RADIUS_PILL, SPACE_XL, SPACE_MD)
 	)
-	btn.add_theme_color_override("font_color", TEXT_ON_ACCENT)
-	btn.add_theme_color_override("font_focus_color", TEXT_ON_ACCENT)
-	btn.add_theme_color_override("font_hover_color", TEXT_ON_ACCENT)
-	btn.add_theme_color_override("font_pressed_color", TEXT_PRIMARY)
+	btn.add_theme_color_override("font_color", TEXT_ON_LIGHT)
+	btn.add_theme_color_override("font_focus_color", TEXT_ON_LIGHT)
+	btn.add_theme_color_override("font_hover_color", TEXT_ON_LIGHT)
+	btn.add_theme_color_override("font_pressed_color", TEXT_ON_LIGHT)
 	btn.add_theme_font_size_override("font_size", TYPE_BODY)
-	btn.custom_minimum_size = Vector2(260, 72)
+	btn.custom_minimum_size = Vector2(240, 64)
 
 
-static func apply_secondary_button_style(btn: Button, min_h: int = 60) -> void:
+static func apply_secondary_button_style(btn: Button, min_h: int = 56) -> void:
 	btn.add_theme_stylebox_override(
 		"normal",
-		make_stylebox(SURFACE_CARD, BORDER_SUBTLE, 1, RADIUS_PILL, SPACE_LG, SPACE_SM)
+		make_stylebox(GLASS_PILL, GLASS_BORDER, 1, RADIUS_PILL, SPACE_LG, SPACE_SM)
 	)
 	btn.add_theme_stylebox_override(
 		"hover",
-		make_stylebox(SURFACE_CARD_FOCUS, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_LG, SPACE_SM, 2)
+		make_stylebox(GLASS_CARD_FOCUS, BRAND_MINT, 3, RADIUS_PILL, SPACE_LG, SPACE_SM, 2)
 	)
 	btn.add_theme_stylebox_override(
 		"focus",
-		make_stylebox(SURFACE_CARD_FOCUS, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_LG, SPACE_SM, 2)
+		make_stylebox(GLASS_CARD_FOCUS, BRAND_MINT, 3, RADIUS_PILL, SPACE_LG, SPACE_SM, 2)
 	)
 	btn.add_theme_stylebox_override(
 		"pressed",
-		make_stylebox(SURFACE_CARD_PRESSED, ACCENT_FOCUS, 3, RADIUS_PILL, SPACE_LG, SPACE_SM)
+		make_stylebox(SURFACE_CARD_PRESSED, BRAND_MINT, 3, RADIUS_PILL, SPACE_LG, SPACE_SM)
 	)
 	btn.add_theme_color_override("font_color", TEXT_PRIMARY)
+	btn.add_theme_color_override("font_focus_color", TEXT_PRIMARY)
+	btn.add_theme_color_override("font_hover_color", TEXT_PRIMARY)
+	btn.add_theme_color_override("font_pressed_color", TEXT_PRIMARY)
 	btn.add_theme_font_size_override("font_size", TYPE_BODY)
 	btn.custom_minimum_size = Vector2(0, min_h)
 
