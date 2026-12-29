@@ -15,16 +15,16 @@ var _active_trainer: Dictionary = {}
 
 func _ready() -> void:
 	visible = false
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var bg := ColorRect.new()
 	bg.color = DesignTokens.SURFACE_CANVAS
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", DesignTokens.SAFE_MARGIN_X)
 	margin.add_theme_constant_override("margin_right", DesignTokens.SAFE_MARGIN_X)
 	margin.add_theme_constant_override("margin_top", DesignTokens.SAFE_MARGIN_Y)

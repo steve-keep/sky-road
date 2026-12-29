@@ -20,7 +20,7 @@ var _loading_overlay: RideLoadingOverlay
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = preload("res://themes/solride_tv_10ft.tres")
 
 	_catalog = RouteCatalogService.new()
@@ -113,7 +113,7 @@ func _build_demo_pill() -> Button:
 	DesignTokens.attach_focus_motion(btn, 1.04)
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_demo_glass_mat = DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -126,7 +126,7 @@ func _build_demo_pill() -> Button:
 	btn.add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", DesignTokens.SPACE_LG)
 	margin.add_theme_constant_override("margin_right", DesignTokens.SPACE_LG)
@@ -167,7 +167,7 @@ func _build_start_cta() -> Button:
 	DesignTokens.attach_focus_motion(btn, 1.04)
 
 	var grad_bg := ColorRect.new()
-	grad_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	grad_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	grad_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_start_grad_mat = ShaderMaterial.new()
 	_start_grad_mat.shader = preload(DesignTokens.SHADER_GRADIENT_PILL)
@@ -183,7 +183,7 @@ func _build_start_cta() -> Button:
 	btn.add_child(grad_bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", DesignTokens.SPACE_XL)
 	margin.add_theme_constant_override("margin_right", DesignTokens.SPACE_XL)

@@ -22,7 +22,7 @@ func _ready() -> void:
 	add_theme_stylebox_override("pressed", empty)
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_glass_mat = DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -35,7 +35,7 @@ func _ready() -> void:
 	add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", 12)
 	margin.add_theme_constant_override("margin_right", 14)

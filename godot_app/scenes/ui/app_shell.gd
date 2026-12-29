@@ -14,12 +14,12 @@ var _bg_tween: Tween = null
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = preload("res://themes/solride_tv_10ft.tres")
 
 	var fallback := ColorRect.new()
 	fallback.color = DesignTokens.SURFACE_CANVAS
-	fallback.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fallback.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(fallback)
 
@@ -33,7 +33,7 @@ func _ready() -> void:
 	var scrim := ColorRect.new()
 	scrim.name = "BackdropScrim"
 	scrim.color = DesignTokens.SCRIM_BACKDROP
-	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(scrim)
 
@@ -45,7 +45,7 @@ func _ready() -> void:
 
 	safe_area = MarginContainer.new()
 	safe_area.name = "SafeArea"
-	safe_area.set_anchors_preset(Control.PRESET_FULL_RECT)
+	safe_area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	safe_area.add_theme_constant_override("margin_left", DesignTokens.SAFE_MARGIN_X)
 	safe_area.add_theme_constant_override("margin_right", DesignTokens.SAFE_MARGIN_X)
 	safe_area.add_theme_constant_override("margin_top", DesignTokens.SAFE_MARGIN_Y)
@@ -62,7 +62,7 @@ func _ready() -> void:
 
 func _make_backdrop_rect() -> TextureRect:
 	var rect := TextureRect.new()
-	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE

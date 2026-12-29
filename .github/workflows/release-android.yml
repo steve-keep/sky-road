@@ -182,7 +182,10 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: "SolRide Mallorca Scaffold (${{ steps.tag.outputs.name }})"
-          prerelease: true
+          name: "SolRide Mallorca (${{ steps.tag.outputs.name }})"
+          body: "Automated Android ARM64 debug build (`${{ env.APK_NAME }}`) from commit `${{ github.sha }}`."
+          prerelease: false
+          make_latest: "true"
+          fail_on_unmatched_files: true
           generate_release_notes: true
           files: dist/${{ env.APK_NAME }}

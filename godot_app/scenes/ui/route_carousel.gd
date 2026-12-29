@@ -55,7 +55,7 @@ func get_selected_route() -> Dictionary:
 
 func _build_card(route: Dictionary, index: int) -> Button:
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(0, 132)
+	card.custom_minimum_size = Vector2(0, 136)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -68,7 +68,7 @@ func _build_card(route: Dictionary, index: int) -> Button:
 	DesignTokens.attach_focus_motion(card, 1.03)
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var glass_mat := DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_CARD,
@@ -81,7 +81,7 @@ func _build_card(route: Dictionary, index: int) -> Button:
 	card.add_child(bg)
 
 	var spark_holder := MarginContainer.new()
-	spark_holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	spark_holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	spark_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spark_holder.add_theme_constant_override("margin_left", 16)
 	spark_holder.add_theme_constant_override("margin_right", 16)
@@ -90,7 +90,7 @@ func _build_card(route: Dictionary, index: int) -> Button:
 
 	var diff_str := str(route.get("difficulty", "Easy")).to_upper()
 	var spark := _MiniSparkline.new()
-	spark.custom_minimum_size = Vector2(0, 56)
+	spark.custom_minimum_size = Vector2(0, 48)
 	spark.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spark.size_flags_vertical = Control.SIZE_SHRINK_END
 	spark.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -98,7 +98,7 @@ func _build_card(route: Dictionary, index: int) -> Button:
 	spark_holder.add_child(spark)
 
 	var content_margin := MarginContainer.new()
-	content_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	content_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	content_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content_margin.add_theme_constant_override("margin_left", 20)
 	content_margin.add_theme_constant_override("margin_right", 18)

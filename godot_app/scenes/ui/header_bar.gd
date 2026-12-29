@@ -110,7 +110,7 @@ func _build_profile_pill() -> Control:
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -123,7 +123,7 @@ func _build_profile_pill() -> Control:
 	pill.add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", 6)
 	margin.add_theme_constant_override("margin_right", 18)
@@ -165,7 +165,7 @@ func _build_icon_circle(icon_kind: VectorGlyph.Kind) -> Control:
 	circle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -178,7 +178,7 @@ func _build_icon_circle(icon_kind: VectorGlyph.Kind) -> Control:
 	circle.add_child(bg)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(VectorGlyph.create(icon_kind, 22.0, DesignTokens.TEXT_PRIMARY))
 	circle.add_child(center)
@@ -199,7 +199,7 @@ func _build_bluetooth_button() -> Button:
 	DesignTokens.attach_focus_motion(btn, 1.06)
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bt_glass_mat = DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -212,7 +212,7 @@ func _build_bluetooth_button() -> Button:
 	btn.add_child(bg)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(VectorGlyph.create(VectorGlyph.Kind.BLUETOOTH, 22.0, DesignTokens.TEXT_PRIMARY))
 	btn.add_child(center)

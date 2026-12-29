@@ -33,7 +33,7 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(0, 420)
 
 	var split := HBoxContainer.new()
-	split.set_anchors_preset(Control.PRESET_FULL_RECT)
+	split.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	split.add_theme_constant_override("separation", 0)
 	add_child(split)
 
@@ -45,7 +45,7 @@ func _ready() -> void:
 	split.add_child(left_pane)
 
 	var glass_bg := ColorRect.new()
-	glass_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glass_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# Round only top-left & bottom-left (top_right, bottom_right, top_left, bottom_left)
 	DesignTokens.attach_glass_shader(
 		glass_bg,
@@ -59,7 +59,7 @@ func _ready() -> void:
 	left_pane.add_child(glass_bg)
 
 	var left_pad := MarginContainer.new()
-	left_pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	left_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	left_pad.add_theme_constant_override("margin_left", 36)
 	left_pad.add_theme_constant_override("margin_right", 28)
 	left_pad.add_theme_constant_override("margin_top", 28)
@@ -138,7 +138,7 @@ func _ready() -> void:
 	right_pane.add_child(_photo_incoming)
 
 	var tags_margin := MarginContainer.new()
-	tags_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tags_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tags_margin.add_theme_constant_override("margin_left", 16)
 	tags_margin.add_theme_constant_override("margin_right", 16)
 	tags_margin.add_theme_constant_override("margin_bottom", 16)
@@ -165,7 +165,7 @@ func _ready() -> void:
 
 	# --- Subtle 1px divider between panes + outer glass rim ---
 	var outer_rim := Panel.new()
-	outer_rim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	outer_rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	outer_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	outer_rim.add_theme_stylebox_override(
 		"panel",
@@ -188,7 +188,7 @@ func _ready() -> void:
 
 func _make_rounded_photo() -> TextureRect:
 	var rect := TextureRect.new()
-	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_SCALE
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -247,7 +247,7 @@ func _build_tag_pill(icon_kind: VectorGlyph.Kind, label_text: String, clickable:
 	container.custom_minimum_size = Vector2(0, 38)
 
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	DesignTokens.attach_glass_shader(
 		bg,
 		DesignTokens.GLASS_PILL,
@@ -260,7 +260,7 @@ func _build_tag_pill(icon_kind: VectorGlyph.Kind, label_text: String, clickable:
 	container.add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", 14)
 	margin.add_theme_constant_override("margin_right", 16)
@@ -386,7 +386,7 @@ class _ElevationCanvas extends Control:
 			return
 
 		var pad_left := 66.0
-		var pad_right := 16.0
+		var pad_right := 30.0
 		var pad_top := 28.0
 		var pad_bottom := 30.0
 		var plot_w := maxf(w - pad_left - pad_right, 40.0)
