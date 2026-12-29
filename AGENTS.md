@@ -25,4 +25,4 @@ Instructions for AI agents working in this repository.
 
 ## Current state
 
-Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 user stories under `stories/`, the design system at `docs/design-system.md`, and 10 accepted Architecture Decision Records under `docs/adr/`.
+Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 (`US-F01`–`US-F08`) and Sprint 2 (`US-M01`–`US-M07`) user stories under `stories/`, the design system at `docs/design-system.md`, and 10 accepted Architecture Decision Records under `docs/adr/`.

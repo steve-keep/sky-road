@@ -15,8 +15,13 @@ config/icon="res://icon.svg"
 renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
 
+[gui]
+
+theme/custom="res://themes/solride_tv_10ft.tres"
+
 [display]
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
-window/stretch/mode="disabled"
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"

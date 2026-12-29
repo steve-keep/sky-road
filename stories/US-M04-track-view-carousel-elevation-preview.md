@@ -1,6 +1,6 @@
 # US-M04: Track View Carousel & Elevation Preview
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Godot UI  
 **Size:** M  

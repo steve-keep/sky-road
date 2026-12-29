@@ -1,6 +1,6 @@
 # US-M02: Zero-Login Start Screen & Home Hub Layout
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Godot UI  
 **Size:** S  

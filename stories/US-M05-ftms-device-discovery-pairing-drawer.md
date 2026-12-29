@@ -1,6 +1,6 @@
 # US-M05: FTMS Device Discovery & Pairing Drawer
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Android Native / Rust Core / Godot UI  
 **Size:** L  

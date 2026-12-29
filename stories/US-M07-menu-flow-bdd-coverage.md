@@ -1,6 +1,6 @@
 # US-M07: Menu Flow BDD & Coverage Checks
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Quality / Testing  
 **Size:** S  

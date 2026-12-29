@@ -1,6 +1,6 @@
 # US-M03: Stubbed Route Catalog & Metadata in `solride_core`
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Rust Core / `gdext`  
 **Size:** S  
