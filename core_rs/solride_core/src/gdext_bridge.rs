@@ -154,7 +154,8 @@ impl SolRideCore {
     #[func]
     fn select_trainer(&mut self, device_id: GString) -> Dictionary {
         let id = device_id.to_string();
-        self.trainer_fsm.apply(TrainerEvent::SelectDevice(id.clone()));
+        self.trainer_fsm
+            .apply(TrainerEvent::SelectDevice(id.clone()));
         if let Ok(dev) = self.transport.connect(&id) {
             self.trainer_fsm
                 .apply(TrainerEvent::ConnectionEstablished(dev));

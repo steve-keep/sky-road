@@ -37,7 +37,11 @@ impl TrainerDevice {
         if self.name.chars().count() <= max_chars {
             return self.name.clone();
         }
-        let truncated: String = self.name.chars().take(max_chars.saturating_sub(1)).collect();
+        let truncated: String = self
+            .name
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
         format!("{truncated}…")
     }
 }
@@ -190,7 +194,9 @@ impl TrainerFsm {
     pub fn can_start_ride(&self) -> bool {
         matches!(
             self.state,
-            TrainerLinkState::Ready { .. } | TrainerLinkState::Demo | TrainerLinkState::Disconnected
+            TrainerLinkState::Ready { .. }
+                | TrainerLinkState::Demo
+                | TrainerLinkState::Disconnected
         )
     }
 
@@ -352,7 +358,10 @@ mod tests {
         };
         assert_eq!(very_weak.signal_bars(), 0);
         assert_eq!(
-            very_weak.display_name(MAX_DISPLAY_NAME_CHARS).chars().count(),
+            very_weak
+                .display_name(MAX_DISPLAY_NAME_CHARS)
+                .chars()
+                .count(),
             MAX_DISPLAY_NAME_CHARS
         );
     }
