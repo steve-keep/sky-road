@@ -117,7 +117,12 @@ impl TagEntry {
         let unit_size = match self.tag_type {
             3 => 2,
             4 => 4,
-            _ => return Err(format!("Expected SHORT/LONG TIFF tag, got {}", self.tag_type)),
+            _ => {
+                return Err(format!(
+                    "Expected SHORT/LONG TIFF tag, got {}",
+                    self.tag_type
+                ))
+            }
         };
         let total = self.count * unit_size;
         let data = if total <= 4 {

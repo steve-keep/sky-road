@@ -35,12 +35,10 @@ pub fn smooth_savitzky_golay_5(values: &[f64]) -> Vec<f64> {
     }
     let mut out = values.to_vec();
     for i in 2..(values.len() - 2) {
-        out[i] = (-3.0 * values[i - 2]
-            + 12.0 * values[i - 1]
-            + 17.0 * values[i]
-            + 12.0 * values[i + 1]
-            - 3.0 * values[i + 2])
-            / 35.0;
+        out[i] =
+            (-3.0 * values[i - 2] + 12.0 * values[i - 1] + 17.0 * values[i] + 12.0 * values[i + 1]
+                - 3.0 * values[i + 2])
+                / 35.0;
     }
     // Gently blend the 2 edge samples with a 3-point average.
     out[1] = (values[0] + values[1] + values[2]) / 3.0;

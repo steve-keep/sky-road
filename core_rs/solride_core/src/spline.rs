@@ -55,7 +55,7 @@ impl RoadSpline {
             .and_then(|s| s.strip_suffix(']'))
             .ok_or("road_spline.json must be a JSON array")?;
 
-        let mut points = Vec::new();
+        let mut points: Vec<SplinePoint> = Vec::new();
         let mut search = inner;
         while let Some(open) = search.find('{') {
             let after_open = &search[open + 1..];
