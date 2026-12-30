@@ -68,7 +68,8 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 			else:
 				var rail_basis := Basis(right, Vector3.UP, -fwd)
 				var rail_pos: Vector3 = mid + right * (ROAD_HALF_W + 0.78) + Vector3(0.0, 0.62, 0.0)
-				rail_transforms.append(Transform3D(rail_basis.scaled_local(Vector3(0.14, 0.16, seg_len + 0.15)), rail_pos))
+				var scaled_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.14, 0.16, seg_len + 0.15))
+				rail_transforms.append(Transform3D(scaled_basis, rail_pos))
 				post_transforms.append(Transform3D(rail_basis, a + right * (ROAD_HALF_W + 0.78) + Vector3(0.0, 0.42, 0.0)))
 
 	if stone_quads > 0:
