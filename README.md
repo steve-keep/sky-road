@@ -67,6 +67,8 @@ moon run :check                 # run aggregate check across all projects
 moon run core-rs:check          # Rust fmt, clippy, cov, bdd, check-sqlite
 moon run android-ble:check      # Kotlin BLE shim assembleRelease + testDebugUnitTest
 moon run godot-app:check        # lightweight res:// asset & class_name validation
+moon run map-pipeline:check-raw # verify assets/maps/ OSM PBF & EPSG:4326 GeoTIFF
+moon run map-pipeline:build-sector # extract coastal_intro road_spline.json & terrain_height.bin
 moon ci                         # run affected CI tasks only
 ```
 

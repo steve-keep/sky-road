@@ -2,6 +2,7 @@ use cucumber::{given, then, when, World};
 use solride_core::ftms::{BleTransport, MockBleTransport, TrainerEvent, TrainerFsm};
 use solride_core::hello_solride;
 use solride_core::route_loader::{list_routes, RouteMeta};
+use solride_core::spline::{RoadSpline, SplineCursor, SplineSample};
 use std::path::PathBuf;
 
 #[derive(Debug, Default, World)]
@@ -11,6 +12,9 @@ pub struct HelloState {
     pub routes: Vec<RouteMeta>,
     pub fsm: TrainerFsm,
     pub transport: MockBleTransport,
+    pub road_spline: Option<RoadSpline>,
+    pub spline_cursor: SplineCursor,
+    pub last_sample: Option<SplineSample>,
 }
 
 fn repo_root() -> PathBuf {
@@ -182,6 +186,38 @@ fn trainer_connected_three_bars(world: &mut HelloState, expected: String) {
 fn drop_transitions_to_reconnecting(world: &mut HelloState, expected: String) {
     world.fsm.apply(TrainerEvent::ConnectionDropped);
     assert_eq!(world.fsm.status_kind(), expected);
+}
+
+#[given("a valid road_spline.json climbing at 4 to 6 percent grade")]
+fn valid_road_spline_json(world: &mut HelloState) {
+    let json = r#"[
+      {"index": 0, "distance_m": 0.0, "x": 0.0, "y": 10.0, "z": 0.0, "grade_pct": 4.0},
+      {"index": 1, "distance_m": 10.0, "x": 10.0, "y": 10.5, "z": 0.0, "grade_pct": 6.0}
+    ]"#;
+    world.road_spline = Some(RoadSpline::from_json(json).expect("valid road spline"));
+    world.spline_cursor.reset();
+    world.last_sample = None;
+}
+
+#[when("the rider reaches 5 meters along the spline")]
+fn rider_reaches_5m(world: &mut HelloState) {
+    let spline = world.road_spline.as_ref().expect("spline loaded");
+    let sample = spline.sample(5.0, &mut world.spline_cursor);
+    let _ = world.fsm.apply_road_grade(sample.grade_pct);
+    world.last_sample = Some(sample);
+}
+
+#[then("the interpolated position and unit forward vector match the road centerline")]
+fn interpolated_pose_matches(world: &mut HelloState) {
+    let s = world.last_sample.expect("sample computed");
+    assert!((s.x - 5.0).abs() < 1e-4);
+    assert!((s.y - 10.25).abs() < 1e-4);
+    assert!(s.forward_x > 0.99);
+}
+
+#[then("the trainer SIM resistance target receives the smoothed grade percentage")]
+fn trainer_receives_grade(world: &mut HelloState) {
+    assert!((world.fsm.target_sim_grade_pct() - 5.0).abs() < 1e-4);
 }
 
 #[tokio::main]

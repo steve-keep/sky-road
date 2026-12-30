@@ -329,7 +329,7 @@ func _enter_ride_placeholder(route: Dictionary, trainer_state: Dictionary) -> vo
 	ProjectSettings.set_meta("solride_active_route", route)
 	ProjectSettings.set_meta("solride_active_is_demo", is_demo)
 	ProjectSettings.set_meta("solride_active_trainer_label", str(trainer_state.get("label", "DEMO")))
-	get_tree().change_scene_to_file("res://scenes/ride_placeholder.tscn")
+	get_tree().change_scene_to_file("res://scenes/ride_sector.tscn")
 
 
 func _unhandled_input(event: InputEvent) -> void:

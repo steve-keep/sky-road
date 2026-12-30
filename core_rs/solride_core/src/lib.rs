@@ -6,6 +6,7 @@ pub mod plugin_manifest;
 pub mod route_loader;
 pub mod segments;
 pub mod shifting;
+pub mod spline;
 pub mod storage;
 pub mod traits_future;
 

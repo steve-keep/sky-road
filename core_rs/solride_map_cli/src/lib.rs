@@ -1,10 +1,99 @@
-//! Pure library helpers for the offline Mallorca route preprocessing CLI.
+//! Offline Mallorca route preprocessing library (`solride_map_cli`).
+
+pub mod dem;
+pub mod osm_pbf;
+pub mod projection;
+pub mod smoothing;
+pub mod terrain;
+
+use dem::DemGrid;
+use osm_pbf::extract_sector_highway_centerline;
+use projection::{resample_polyline, BBox, LocalProjection};
+use smoothing::{build_road_spline, serialize_road_spline_json};
+use std::fs;
+use std::path::Path;
+use terrain::{build_carved_terrain, TerrainConfig};
+
+pub const DEFAULT_RESAMPLE_INTERVAL_M: f64 = 5.0;
+pub const DEFAULT_MAX_GRADE_PCT: f64 = 25.0;
+
+/// Configuration for building a single Mallorca vertical-slice sector.
+#[derive(Debug, Clone)]
+pub struct SectorBuildConfig {
+    pub sector_id: String,
+    pub bbox: BBox,
+    pub resample_interval_m: f64,
+    pub max_grade_pct: f64,
+    pub terrain: TerrainConfig,
+}
+
+impl Default for SectorBuildConfig {
+    fn default() -> Self {
+        Self {
+            sector_id: "coastal_intro".to_string(),
+            bbox: BBox::coastal_intro_sector(),
+            resample_interval_m: DEFAULT_RESAMPLE_INTERVAL_M,
+            max_grade_pct: DEFAULT_MAX_GRADE_PCT,
+            terrain: TerrainConfig::default(),
+        }
+    }
+}
 
 pub fn cli_banner() -> String {
     format!(
         "solride_map_cli scaffold ({})",
         solride_core::hello_solride()
     )
+}
+
+/// Runs the full US-M14 -> US-M15 -> US-M16 pipeline from in-memory PBF and GeoTIFF bytes.
+pub fn build_sector_artifacts(
+    osm_pbf_bytes: &[u8],
+    dem_geotiff_bytes: &[u8],
+    config: &SectorBuildConfig,
+) -> Result<(String, Vec<u8>, usize), String> {
+    let dem = DemGrid::from_geotiff_bytes(dem_geotiff_bytes)?;
+    let centerline_geo = extract_sector_highway_centerline(osm_pbf_bytes, config.bbox)?;
+    let origin = centerline_geo[0];
+    let proj = LocalProjection::from_origin(origin);
+    let projected: Vec<_> = centerline_geo.iter().map(|g| proj.project(*g)).collect();
+    let resampled = resample_polyline(&projected, config.resample_interval_m);
+    if resampled.len() < 2 {
+        return Err("Resampled centerline contained fewer than 2 waypoints".to_string());
+    }
+
+    let mut raw_elevations = Vec::with_capacity(resampled.len());
+    for (_, pt) in &resampled {
+        let geo = proj.unproject(*pt);
+        raw_elevations.push(dem.sample_bilinear(geo.lat, geo.lon)? as f64);
+    }
+
+    let spline = build_road_spline(&resampled, &raw_elevations, config.max_grade_pct)?;
+    let spline_json = serialize_road_spline_json(&spline);
+    let terrain = build_carved_terrain(&spline, &proj, &dem, &config.terrain)?;
+    Ok((spline_json, terrain.to_bytes(), spline.len()))
+}
+
+/// Reads raw files from disk and writes `road_spline.json` and `terrain_height.bin` to `out_dir`.
+pub fn build_sector_to_dir(
+    osm_path: &Path,
+    dem_path: &Path,
+    out_dir: &Path,
+    config: &SectorBuildConfig,
+) -> Result<usize, String> {
+    let osm_bytes =
+        fs::read(osm_path).map_err(|e| format!("Failed reading {}: {e}", osm_path.display()))?;
+    let dem_bytes =
+        fs::read(dem_path).map_err(|e| format!("Failed reading {}: {e}", dem_path.display()))?;
+    let (spline_json, terrain_bytes, count) =
+        build_sector_artifacts(&osm_bytes, &dem_bytes, config)?;
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("Failed creating {}: {e}", out_dir.display()))?;
+    fs::write(out_dir.join("road_spline.json"), spline_json)
+        .map_err(|e| format!("Failed writing road_spline.json: {e}"))?;
+    fs::write(out_dir.join("terrain_height.bin"), terrain_bytes)
+        .map_err(|e| format!("Failed writing terrain_height.bin: {e}"))?;
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -17,5 +106,157 @@ mod tests {
             cli_banner(),
             "solride_map_cli scaffold (Hello from SolRide Core)"
         );
+    }
+
+    #[test]
+    fn default_config_targets_coastal_intro_at_5m() {
+        let cfg = SectorBuildConfig::default();
+        assert_eq!(cfg.sector_id, "coastal_intro");
+        assert!((cfg.resample_interval_m - 5.0).abs() < 1e-6);
+        assert!((cfg.terrain.buffer_m - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn build_sector_artifacts_and_dir_produce_valid_outputs() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+        use terrain::TerrainGrid;
+
+        fn write_varint(out: &mut Vec<u8>, mut val: u64) {
+            loop {
+                let mut b = (val & 0x7f) as u8;
+                val >>= 7;
+                if val != 0 {
+                    b |= 0x80;
+                }
+                out.push(b);
+                if val == 0 {
+                    break;
+                }
+            }
+        }
+        fn write_sint64(out: &mut Vec<u8>, val: i64) {
+            write_varint(out, ((val << 1) ^ (val >> 63)) as u64);
+        }
+        fn write_bytes(out: &mut Vec<u8>, field: u32, bytes: &[u8]) {
+            write_varint(out, ((field as u64) << 3) | 2);
+            write_varint(out, bytes.len() as u64);
+            out.extend_from_slice(bytes);
+        }
+
+        // Minimal OSM PBF with a short road inside coastal_intro bbox.
+        let mut st = Vec::new();
+        for s in ["", "highway", "residential"] {
+            write_bytes(&mut st, 1, s.as_bytes());
+        }
+        let mut ids = Vec::new();
+        let mut lats = Vec::new();
+        let mut lons = Vec::new();
+        let mut prev = (0i64, 0i64, 0i64);
+        for (id, lat, lon) in [
+            (1i64, 395_100_000i64, 27_300_000i64),
+            (2, 395_104_000, 27_305_000),
+            (3, 395_108_000, 27_310_000),
+        ] {
+            write_sint64(&mut ids, id - prev.0);
+            write_sint64(&mut lats, lat - prev.1);
+            write_sint64(&mut lons, lon - prev.2);
+            prev = (id, lat, lon);
+        }
+        let mut dense = Vec::new();
+        write_bytes(&mut dense, 1, &ids);
+        write_bytes(&mut dense, 8, &lats);
+        write_bytes(&mut dense, 9, &lons);
+        let mut keys = Vec::new();
+        write_varint(&mut keys, 1);
+        let mut vals = Vec::new();
+        write_varint(&mut vals, 2);
+        let mut refs = Vec::new();
+        write_sint64(&mut refs, 1);
+        write_sint64(&mut refs, 1);
+        write_sint64(&mut refs, 1);
+        let mut way = Vec::new();
+        write_bytes(&mut way, 2, &keys);
+        write_bytes(&mut way, 3, &vals);
+        write_bytes(&mut way, 8, &refs);
+        let mut group = Vec::new();
+        write_bytes(&mut group, 2, &dense);
+        write_bytes(&mut group, 3, &way);
+        let mut prim = Vec::new();
+        write_bytes(&mut prim, 1, &st);
+        write_bytes(&mut prim, 2, &group);
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&prim).expect("zlib write");
+        let comp = enc.finish().expect("zlib finish");
+        let mut blob = Vec::new();
+        write_bytes(&mut blob, 3, &comp);
+        let mut header = Vec::new();
+        write_bytes(&mut header, 1, b"OSMData");
+        write_varint(&mut header, 3 << 3);
+        write_varint(&mut header, blob.len() as u64);
+        let mut pbf = Vec::new();
+        pbf.extend_from_slice(&(header.len() as u32).to_be_bytes());
+        pbf.extend_from_slice(&header);
+        pbf.extend_from_slice(&blob);
+
+        // Minimal 2x2 Float32 GeoTIFF covering (2.70..2.80E, 39.45..39.55N).
+        let mut strip = Vec::new();
+        for h in [10.0f32, 12.0, 14.0, 16.0] {
+            strip.extend_from_slice(&h.to_le_bytes());
+        }
+        let mut tif = Vec::new();
+        tif.extend_from_slice(b"II");
+        tif.extend_from_slice(&42u16.to_le_bytes());
+        tif.extend_from_slice(&8u32.to_le_bytes());
+        tif.extend_from_slice(&10u16.to_le_bytes());
+        let tie_off = (8 + 2 + 10 * 12) as u32;
+        let scale_off = tie_off + 6 * 8;
+        let key_off = scale_off + 3 * 8;
+        let strip_off = key_off + 8 * 2;
+        let entry = |b: &mut Vec<u8>, tag: u16, ty: u16, cnt: u32, val: [u8; 4]| {
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&ty.to_le_bytes());
+            b.extend_from_slice(&cnt.to_le_bytes());
+            b.extend_from_slice(&val);
+        };
+        entry(&mut tif, 256, 4, 1, 2u32.to_le_bytes());
+        entry(&mut tif, 257, 4, 1, 2u32.to_le_bytes());
+        entry(&mut tif, 258, 3, 1, [32, 0, 0, 0]);
+        entry(&mut tif, 259, 3, 1, [1, 0, 0, 0]);
+        entry(&mut tif, 273, 4, 1, strip_off.to_le_bytes());
+        entry(&mut tif, 279, 4, 1, (strip.len() as u32).to_le_bytes());
+        entry(&mut tif, 339, 3, 1, [3, 0, 0, 0]);
+        entry(&mut tif, 33550, 12, 3, scale_off.to_le_bytes());
+        entry(&mut tif, 33922, 12, 6, tie_off.to_le_bytes());
+        entry(&mut tif, 34735, 3, 8, key_off.to_le_bytes());
+        for v in [0.0f64, 0.0, 0.0, 2.70, 39.55, 0.0] {
+            tif.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [0.10f64, 0.10, 0.0] {
+            tif.extend_from_slice(&v.to_le_bytes());
+        }
+        for k in [1u16, 1, 0, 1, 2048, 0, 1, 4326] {
+            tif.extend_from_slice(&k.to_le_bytes());
+        }
+        tif.extend_from_slice(&strip);
+
+        let cfg = SectorBuildConfig {
+            terrain: TerrainConfig {
+                buffer_m: 30.0,
+                cell_size_m: 15.0,
+                ..TerrainConfig::default()
+            },
+            ..SectorBuildConfig::default()
+        };
+        let (json, bin, count) =
+            build_sector_artifacts(&pbf, &tif, &cfg).expect("sector artifacts built");
+        assert!(count >= 5);
+        assert!(json.contains("\"distance_m\""));
+        let grid = TerrainGrid::from_bytes(&bin).expect("valid SRHT output");
+        assert!(grid.width >= 2 && grid.height >= 2);
+        // Ensure solride_core parses our emitted JSON directly!
+        let loaded = solride_core::spline::RoadSpline::from_json(&json).expect("core parses json");
+        assert_eq!(loaded.points().len(), count);
     }
 }

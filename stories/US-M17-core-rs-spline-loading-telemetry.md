@@ -1,6 +1,6 @@
 # US-M17: core-rs Spline Loading & Live Distance/Grade Telemetry
 
-**Status:** Todo  
+**Status:** In Review  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Rust Core / core-rs  
 **Size:** M  

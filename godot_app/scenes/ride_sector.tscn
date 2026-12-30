@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://c8solride_sector01"]
+
+[ext_resource type="Script" path="res://scenes/ride_sector.gd" id="1_sector"]
+
+[node name="RideSector" type="Node3D"]
+script = ExtResource("1_sector")

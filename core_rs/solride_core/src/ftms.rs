@@ -7,6 +7,45 @@
 pub const DEFAULT_SCAN_TIMEOUT_S: u32 = 10;
 pub const MAX_BACKOFF_DELAY_S: u32 = 30;
 pub const MAX_DISPLAY_NAME_CHARS: usize = 18;
+pub const MAX_SIM_GRADE_PCT: f32 = 20.0;
+pub const DEFAULT_CRR: f32 = 0.004;
+pub const DEFAULT_CW_KG_M: f32 = 0.51;
+
+/// Encodes an FTMS Control Point (`0x2AD9`) Set Indoor Bike Simulation Parameters packet (`0x11`).
+///
+/// Format: `[opcode=0x11, wind_le(0.001 m/s), grade_le(0.01%), crr(0.0001), cw(0.01 kg/m)]`.
+pub fn encode_sim_grade_command(
+    grade_pct: f32,
+    wind_speed_mps: f32,
+    crr: f32,
+    cw_kg_m: f32,
+) -> [u8; 7] {
+    let clamped_grade = if grade_pct.is_finite() {
+        grade_pct.clamp(-MAX_SIM_GRADE_PCT, MAX_SIM_GRADE_PCT)
+    } else {
+        0.0
+    };
+    let clamped_wind = if wind_speed_mps.is_finite() {
+        wind_speed_mps.clamp(-30.0, 30.0)
+    } else {
+        0.0
+    };
+    let wind_raw = (clamped_wind * 1000.0).round() as i16;
+    let grade_raw = (clamped_grade * 100.0).round() as i16;
+    let crr_raw = (crr.clamp(0.0, 0.0255) * 10_000.0).round() as u8;
+    let cw_raw = (cw_kg_m.clamp(0.0, 2.55) * 100.0).round() as u8;
+    let wind_bytes = wind_raw.to_le_bytes();
+    let grade_bytes = grade_raw.to_le_bytes();
+    [
+        0x11,
+        wind_bytes[0],
+        wind_bytes[1],
+        grade_bytes[0],
+        grade_bytes[1],
+        crr_raw,
+        cw_raw,
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrainerDevice {
@@ -152,6 +191,7 @@ pub struct TrainerFsm {
     discovered: Vec<TrainerDevice>,
     last_error: Option<String>,
     scan_timeout_s: u32,
+    target_sim_grade_pct: f32,
 }
 
 impl Default for TrainerFsm {
@@ -167,6 +207,28 @@ impl TrainerFsm {
             discovered: Vec::new(),
             last_error: None,
             scan_timeout_s: DEFAULT_SCAN_TIMEOUT_S,
+            target_sim_grade_pct: 0.0,
+        }
+    }
+
+    pub fn target_sim_grade_pct(&self) -> f32 {
+        self.target_sim_grade_pct
+    }
+
+    /// Updates the current road gradient exposed to the trainer layer and returns an encoded
+    /// FTMS `0x2AD9` simulation command when a SIM-capable trainer is `Ready`.
+    pub fn apply_road_grade(&mut self, grade_pct: f32) -> Option<[u8; 7]> {
+        let clamped = if grade_pct.is_finite() {
+            grade_pct.clamp(-MAX_SIM_GRADE_PCT, MAX_SIM_GRADE_PCT)
+        } else {
+            0.0
+        };
+        self.target_sim_grade_pct = clamped;
+        match &self.state {
+            TrainerLinkState::Ready { device } if device.supports_sim_grade => Some(
+                encode_sim_grade_command(clamped, 0.0, DEFAULT_CRR, DEFAULT_CW_KG_M),
+            ),
+            _ => None,
         }
     }
 
@@ -454,5 +516,30 @@ mod tests {
 
         transport.permission_granted = true;
         assert!(transport.connect("missing").is_err());
+    }
+
+    #[test]
+    fn encodes_sim_grade_command_only_when_ready_trainer_supports_sim() {
+        let mut fsm = TrainerFsm::new();
+        assert!(fsm.apply_road_grade(5.5).is_none());
+        assert!((fsm.target_sim_grade_pct() - 5.5).abs() < 1e-4);
+
+        let dev = TrainerDevice {
+            id: "ftms-sim-1".to_string(),
+            name: "Smart Trainer".to_string(),
+            rssi_dbm: -60,
+            supports_ftms: true,
+            supports_sim_grade: true,
+            last_connected_iso: None,
+        };
+        fsm.apply(TrainerEvent::ConnectionEstablished(dev));
+        let pkt = fsm.apply_road_grade(6.25).expect("SIM command emitted");
+        assert_eq!(pkt[0], 0x11);
+        let grade_raw = i16::from_le_bytes([pkt[3], pkt[4]]);
+        assert_eq!(grade_raw, 625);
+
+        let clamped_pkt = encode_sim_grade_command(35.0, f32::NAN, DEFAULT_CRR, DEFAULT_CW_KG_M);
+        assert_eq!(i16::from_le_bytes([clamped_pkt[3], clamped_pkt[4]]), 2000);
+        assert_eq!(i16::from_le_bytes([clamped_pkt[1], clamped_pkt[2]]), 0);
     }
 }

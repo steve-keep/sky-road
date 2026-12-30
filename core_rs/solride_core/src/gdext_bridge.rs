@@ -6,6 +6,7 @@ use crate::ftms::{
     BleTransport, MockBleTransport, TrainerDevice, TrainerEvent, TrainerFsm, TrainerLinkState,
 };
 use crate::route_loader::{self, RouteMeta};
+use crate::spline::{RoadSpline, SplineCursor};
 use godot::prelude::*;
 
 fn device_to_dict(device: &TrainerDevice) -> Dictionary {
@@ -95,6 +96,8 @@ fn route_to_dict(route: &RouteMeta) -> Dictionary {
 struct SolRideCore {
     trainer_fsm: TrainerFsm,
     transport: MockBleTransport,
+    road_spline: Option<RoadSpline>,
+    spline_cursor: SplineCursor,
 }
 
 #[godot_api]
@@ -182,6 +185,82 @@ impl SolRideCore {
     #[func]
     fn get_trainer_state(&self) -> Dictionary {
         trainer_state_to_dict(&self.trainer_fsm)
+    }
+
+    #[func]
+    fn load_road_spline(&mut self, json_str: GString) -> bool {
+        match RoadSpline::from_json(&json_str.to_string()) {
+            Ok(spline) => {
+                self.road_spline = Some(spline);
+                self.spline_cursor.reset();
+                true
+            }
+            Err(_) => {
+                self.road_spline = None;
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn load_route_fallback_spline(&mut self, route_id: GString) -> bool {
+        let target = route_id.to_string();
+        let routes = route_loader::list_routes();
+        let found = routes
+            .iter()
+            .find(|r| r.id == target)
+            .or_else(|| routes.first());
+        let Some(route) = found else {
+            return false;
+        };
+        match RoadSpline::from_elevation_profile(&route.elevation_profile) {
+            Ok(spline) => {
+                self.road_spline = Some(spline);
+                self.spline_cursor.reset();
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    #[func]
+    fn get_spline_length_m(&self) -> f32 {
+        self.road_spline
+            .as_ref()
+            .map(|s| s.total_length_m())
+            .unwrap_or(0.0)
+    }
+
+    #[func]
+    fn sample_road_spline(&mut self, distance_m: f32) -> Dictionary {
+        let Some(spline) = &self.road_spline else {
+            return dict! {
+                "loaded": false,
+                "distance_m": 0.0_f32,
+                "x": 0.0_f32,
+                "y": 0.0_f32,
+                "z": 0.0_f32,
+                "forward_x": 0.0_f32,
+                "forward_y": 0.0_f32,
+                "forward_z": -1.0_f32,
+                "grade_pct": 0.0_f32,
+                "trainer_sim_grade_pct": self.trainer_fsm.target_sim_grade_pct(),
+            };
+        };
+        let s = spline.sample(distance_m, &mut self.spline_cursor);
+        let _ = self.trainer_fsm.apply_road_grade(s.grade_pct);
+        dict! {
+            "loaded": true,
+            "distance_m": s.distance_m,
+            "x": s.x,
+            "y": s.y,
+            "z": s.z,
+            "forward_x": s.forward_x,
+            "forward_y": s.forward_y,
+            "forward_z": s.forward_z,
+            "grade_pct": s.grade_pct,
+            "trainer_sim_grade_pct": self.trainer_fsm.target_sim_grade_pct(),
+        }
     }
 }
 

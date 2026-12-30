@@ -5,14 +5,56 @@ layer: 'tool'
 toolchains:
   default: 'system'
 
-# Placeholder: offline OSM/DEM map scripts are not yet added under map_pipeline/.
-# Route generation CLI crate currently lives at core_rs/solride_map_cli/.
 dependsOn:
   - 'core-rs'
 
 tasks:
-  check:
-    script: 'echo "map_pipeline is currently a placeholder (no pipeline scripts yet; CLI crate is in core_rs/solride_map_cli)."'
+  check-raw:
+    command: 'python3 check_raw.py'
+    inputs:
+      - 'check_raw.py'
+      - '/assets/maps/islas-baleares-261225.osm.pbf'
+      - '/assets/maps/output_hh.tif'
     options:
       cache: false
       runInCI: false
+
+  build-sector:
+    deps:
+      - 'check-raw'
+    command:
+      - 'cargo'
+      - 'run'
+      - '--release'
+      - '--manifest-path'
+      - '../core_rs/Cargo.toml'
+      - '-p'
+      - 'solride_map_cli'
+      - '--'
+      - '--osm'
+      - '../assets/maps/islas-baleares-261225.osm.pbf'
+      - '--dem'
+      - '../assets/maps/output_hh.tif'
+      - '--out-dir'
+      - '../godot_app/routes/coastal_intro'
+      - '--sector'
+      - 'coastal_intro'
+    inputs:
+      - '/assets/maps/islas-baleares-261225.osm.pbf'
+      - '/assets/maps/output_hh.tif'
+      - '/core_rs/solride_map_cli/src/**/*'
+      - '/core_rs/solride_map_cli/Cargo.toml'
+    outputs:
+      - '/godot_app/routes/coastal_intro/road_spline.json'
+      - '/godot_app/routes/coastal_intro/terrain_height.bin'
+    options:
+      cache: true
+      runInCI: false
+
+  check:
+    script: 'python3 -m py_compile check_raw.py'
+    inputs:
+      - 'check_raw.py'
+    options:
+      cache: false
+      runInCI: true
