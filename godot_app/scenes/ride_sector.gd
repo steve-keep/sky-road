@@ -41,29 +41,59 @@ var _grade_label: Label
 var _elev_label: Label
 var _finish_overlay: Control
 var _restart_btn: Button
+var _logs_btn: Button
 var _end_btn: Button
+var _log_modal: DebugLogModal
 
 
 func _ready() -> void:
+	RenderingServer.set_default_clear_color(Color("#2C5F8A"))
 	_route = ProjectSettings.get_meta("solride_active_route", {})
 	_route_id = str(_route.get("id", "coastal_intro"))
 	_is_demo = bool(ProjectSettings.get_meta("solride_active_is_demo", true))
 	_trainer_label = str(ProjectSettings.get_meta("solride_active_trainer_label", "DEMO"))
+	AppLogger.log_info(
+		"RIDE",
+		"RideSector._ready route=%s demo=%s trainer=%s profile_pts=%d"
+		% [_route_id, str(_is_demo), _trainer_label, (_route.get("elevation_profile", []) as Array).size()]
+	)
 
 	if ClassDB.class_exists("SolRideCore"):
 		_core = ClassDB.instantiate("SolRideCore")
+		AppLogger.log_info(
+			"RIDE",
+			"SolRideCore instantiated=%s has_load_spline=%s has_fallback=%s has_sample=%s"
+			% [
+				str(_core != null),
+				str(_core != null and _core.has_method("load_road_spline")),
+				str(_core != null and _core.has_method("load_route_fallback_spline")),
+				str(_core != null and _core.has_method("sample_road_spline")),
+			]
+		)
 		if _core is Node:
 			add_child(_core)
+	else:
+		AppLogger.log_warn("RIDE", "SolRideCore class not registered; using GDScript mirror")
 
 	_load_sector_data()
+	AppLogger.log_info(
+		"RIDE",
+		"Loaded sector: real=%s waypoints=%d length_m=%.1f terrain_loaded=%s"
+		% [str(_is_real_sector), _waypoints.size(), _total_length_m, str(not _terrain_grid.is_empty())]
+	)
+	_build_hud()
 	_setup_environment()
 	_build_terrain_mesh()
 	_build_road_ribbon()
 	_build_distance_markers()
 	_build_rider_capsule()
 	_build_chase_camera()
-	_build_hud()
 	_update_rider_and_camera(0.0, true)
+	AppLogger.log_info(
+		"RIDE",
+		"RideSector setup complete: rider=%s cam=%s"
+		% [str(_rider_root.position), str(_camera.global_position)]
+	)
 
 
 func _load_sector_data() -> void:
@@ -227,6 +257,7 @@ func _setup_environment() -> void:
 func _build_terrain_mesh() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quads := 0
 
 	if not _terrain_grid.is_empty():
 		var w := int(_terrain_grid["width"])
@@ -243,6 +274,7 @@ func _build_terrain_mesh() -> void:
 				var p01 := Vector3(ox + c * cell, heights[(r + 1) * w + c], oz + (r + 1) * cell)
 				var p11 := Vector3(ox + (c + 1) * cell, heights[(r + 1) * w + c + 1], oz + (r + 1) * cell)
 				_emit_terrain_quad(st, p00, p10, p01, p11)
+				quads += 1
 	else:
 		# Clean grey-box valley skirt flanking the road when terrain_height.bin is absent.
 		var skirt_w := 68.0
@@ -263,16 +295,23 @@ func _build_terrain_mesh() -> void:
 			var br := b + right * (ROAD_HALF_W + 0.5) + drop
 			_emit_terrain_quad(st, bl - right * skirt_w + bank, bl, al - right * skirt_w + bank, al)
 			_emit_terrain_quad(st, br, br + right * skirt_w + bank, ar, ar + right * skirt_w + bank)
+			quads += 2
+
+	if quads == 0:
+		AppLogger.log_warn("RIDE", "Terrain mesh skipped: 0 quads generated")
+		return
 
 	st.generate_normals()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.92
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.name = "TerrainGreyBox"
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
 	add_child(mesh_inst)
+	AppLogger.log_info("RIDE", "Terrain mesh built: quads=%d" % quads)
 
 
 func _emit_terrain_quad(
@@ -298,6 +337,7 @@ func _build_road_ribbon() -> void:
 	var stripe_w := 0.16
 	var shoulder_w := 0.45
 
+	var quads := 0
 	for i in range(_waypoints.size() - 1):
 		var a := _wp_pos(_waypoints[i])
 		var b := _wp_pos(_waypoints[i + 1])
@@ -312,6 +352,7 @@ func _build_road_ribbon() -> void:
 		var asphalt := Color("#3E434D")
 		var edge := Color("#D8DDE6")
 		_emit_quad(st, a - right * ROAD_HALF_W, a + right * ROAD_HALF_W, b - right * ROAD_HALF_W, b + right * ROAD_HALF_W, asphalt)
+		quads += 1
 		# Shoulder white edge stripes slightly raised to avoid z-fighting
 		var lift := Vector3(0.0, 0.02, 0.0)
 		_emit_quad(
@@ -342,15 +383,21 @@ func _build_road_ribbon() -> void:
 				Color("#F0C975")
 			)
 
+	if quads == 0:
+		AppLogger.log_warn("RIDE", "Road ribbon skipped: 0 quads generated")
+		return
+
 	st.generate_normals()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.85
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var road := MeshInstance3D.new()
 	road.name = "RoadRibbon"
 	road.mesh = st.commit()
 	road.material_override = mat
 	add_child(road)
+	AppLogger.log_info("RIDE", "Road ribbon built: segments=%d" % quads)
 
 
 func _emit_quad(
@@ -502,10 +549,19 @@ func _build_hud() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(spacer)
 
+	_logs_btn = Button.new()
+	_logs_btn.text = "Logs"
+	_logs_btn.custom_minimum_size = Vector2(104, 48)
+	DesignTokens.apply_secondary_button_style(_logs_btn, 48)
+	_logs_btn.pressed.connect(func() -> void:
+		_log_modal.open_modal()
+	)
+	top_row.add_child(_logs_btn)
+
 	_end_btn = Button.new()
 	_end_btn.text = "End Ride"
 	_end_btn.custom_minimum_size = Vector2(140, 48)
-	DesignTokens.apply_secondary_button_style(_end_btn)
+	DesignTokens.apply_secondary_button_style(_end_btn, 48)
 	_end_btn.pressed.connect(_return_home)
 	top_row.add_child(_end_btn)
 
@@ -581,6 +637,13 @@ func _build_hud() -> void:
 	home_btn.pressed.connect(_return_home)
 	fin_btns.add_child(home_btn)
 
+	_log_modal = DebugLogModal.new()
+	_log_modal.modal_closed.connect(func() -> void:
+		if _logs_btn != null:
+			_logs_btn.grab_focus()
+	)
+	root.add_child(_log_modal)
+
 
 func _add_stat(parent: HBoxContainer, initial: String, color: Color) -> Label:
 	var lbl := Label.new()
@@ -616,7 +679,9 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	_rider_root.position = pos
 	var flat_fwd := Vector3(fwd.x, 0.0, fwd.z)
 	if flat_fwd.length_squared() > 1e-6:
-		_rider_root.look_at(pos + flat_fwd.normalized(), Vector3.UP)
+		var rider_target := pos + flat_fwd.normalized()
+		if not pos.is_equal_approx(rider_target):
+			_rider_root.look_at(rider_target, Vector3.UP)
 
 	var flat_dir := flat_fwd.normalized() if flat_fwd.length_squared() > 1e-6 else Vector3.FORWARD
 	var desired_pitch_offset := clampf(grade * 0.09, -0.9, 1.1)
@@ -638,7 +703,8 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 		_cam_smooth_look = _cam_smooth_look.lerp(desired_look, alpha)
 
 	_camera.global_position = _cam_smooth_pos
-	_camera.look_at(_cam_smooth_look, Vector3.UP)
+	if not _cam_smooth_pos.is_equal_approx(_cam_smooth_look):
+		_camera.look_at(_cam_smooth_look, Vector3.UP)
 
 	if _speed_label != null:
 		_speed_label.text = "%.1f km/h" % _speed_kmh
@@ -717,11 +783,14 @@ func _wp_pos(wp: Dictionary) -> Vector3:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_return_home()
-	elif event.is_action_pressed("ui_up"):
+		if _log_modal != null and _log_modal.visible:
+			_log_modal.close_modal()
+		else:
+			_return_home()
+	elif event.is_action_pressed("ui_up") and (_log_modal == null or not _log_modal.visible):
 		get_viewport().set_input_as_handled()
 		_speed_kmh = minf(_speed_kmh + SPEED_STEP_KMH, MAX_SPEED_KMH)
-	elif event.is_action_pressed("ui_down"):
+	elif event.is_action_pressed("ui_down") and (_log_modal == null or not _log_modal.visible):
 		get_viewport().set_input_as_handled()
 		_speed_kmh = maxf(_speed_kmh - SPEED_STEP_KMH, MIN_SPEED_KMH)
 
@@ -734,4 +803,5 @@ func _restart_ride() -> void:
 
 
 func _return_home() -> void:
+	AppLogger.log_info("SCENE", "Returning to home_hub.tscn")
 	get_tree().change_scene_to_file("res://scenes/home_hub.tscn")

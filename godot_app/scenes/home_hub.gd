@@ -16,6 +16,7 @@ var _start_btn: Button
 var _start_grad_mat: ShaderMaterial
 var _start_label: Label
 var _pairing_modal: TrainerPairingModal
+var _log_modal: DebugLogModal
 var _loading_overlay: RideLoadingOverlay
 
 
@@ -35,6 +36,7 @@ func _ready() -> void:
 	# Branded DLS v3 Top Header Bar (US-M08)
 	_header = HeaderBar.new()
 	_header.pairing_requested.connect(_open_pairing_modal)
+	_header.logs_requested.connect(_open_log_modal)
 	_shell.content_root.add_child(_header)
 
 	# Split Frosted-Glass Hero Card + Live Preview Pane (US-M09 & US-M10)
@@ -78,6 +80,12 @@ func _ready() -> void:
 	)
 	add_child(_pairing_modal)
 
+	_log_modal = DebugLogModal.new()
+	_log_modal.modal_closed.connect(func() -> void:
+		_header.logs_button.grab_focus()
+	)
+	add_child(_log_modal)
+
 	_loading_overlay = RideLoadingOverlay.new()
 	_loading_overlay.loading_complete.connect(_enter_ride_placeholder)
 	add_child(_loading_overlay)
@@ -91,6 +99,7 @@ func _ready() -> void:
 	_refresh_demo_button(initial_state)
 
 	var routes := _catalog.list_routes()
+	AppLogger.log_info("HOME", "HomeHub ready: routes=%d trainer=%s" % [routes.size(), str(initial_state.get("kind", "?"))])
 	_carousel.set_routes(routes)
 	if routes.is_empty():
 		_elevation_card.set_route({})
@@ -250,14 +259,20 @@ func _set_initial_focus() -> void:
 func _wire_focus_graph() -> void:
 	var cards := _carousel.get_cards()
 	var bt_path := _header.bt_button.get_path()
+	var logs_path := _header.logs_button.get_path()
 	var demo_path := _demo_toggle.get_path()
 	var start_path := _start_btn.get_path()
 
-	# Top bar Bluetooth button wraps cleanly into the carousel / CTAs
-	_header.bt_button.focus_neighbor_left = bt_path
-	_header.bt_button.focus_neighbor_right = bt_path
+	# Top bar Bluetooth & Logs buttons wrap cleanly into the carousel / CTAs
+	_header.bt_button.focus_neighbor_left = logs_path
+	_header.bt_button.focus_neighbor_right = logs_path
 	_header.bt_button.focus_neighbor_top = start_path
 	_header.bt_button.focus_neighbor_bottom = cards[cards.size() - 1].get_path() if not cards.is_empty() else start_path
+
+	_header.logs_button.focus_neighbor_left = bt_path
+	_header.logs_button.focus_neighbor_right = bt_path
+	_header.logs_button.focus_neighbor_top = start_path
+	_header.logs_button.focus_neighbor_bottom = cards[cards.size() - 1].get_path() if not cards.is_empty() else start_path
 
 	for i in range(cards.size()):
 		var card := cards[i]
@@ -308,6 +323,10 @@ func _open_pairing_modal() -> void:
 	_pairing_modal.open_modal()
 
 
+func _open_log_modal() -> void:
+	_log_modal.open_modal()
+
+
 func _toggle_demo_mode() -> void:
 	var state := _trainer_service.get_state()
 	if bool(state.get("is_demo", false)):
@@ -321,6 +340,7 @@ func _begin_ride() -> void:
 	if str(state.get("kind", "disconnected")) != "connected":
 		state = _trainer_service.enable_demo_mode()
 	var route := _carousel.get_selected_route()
+	AppLogger.log_info("HOME", "Start Ride pressed: route=%s trainer=%s" % [str(route.get("id", "?")), str(state.get("kind", "?"))])
 	_loading_overlay.begin_transition(route, state)
 
 
@@ -329,10 +349,20 @@ func _enter_ride_placeholder(route: Dictionary, trainer_state: Dictionary) -> vo
 	ProjectSettings.set_meta("solride_active_route", route)
 	ProjectSettings.set_meta("solride_active_is_demo", is_demo)
 	ProjectSettings.set_meta("solride_active_trainer_label", str(trainer_state.get("label", "DEMO")))
-	get_tree().change_scene_to_file("res://scenes/ride_sector.tscn")
+	var target := "res://scenes/ride_sector.tscn"
+	AppLogger.log_info("SCENE", "Transitioning to %s (route=%s, demo=%s)" % [target, str(route.get("id", "?")), str(is_demo)])
+	var err := get_tree().change_scene_to_file(target)
+	if err != OK:
+		AppLogger.log_error("SCENE", "change_scene_to_file(%s) failed with error %d" % [target, err])
+		_loading_overlay.visible = false
+		_log_modal.open_modal("Scene load failed (err %d)" % err)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel") and _pairing_modal.visible:
-		get_viewport().set_input_as_handled()
-		_pairing_modal.close_modal()
+	if event.is_action_pressed("ui_cancel"):
+		if _log_modal.visible:
+			get_viewport().set_input_as_handled()
+			_log_modal.close_modal()
+		elif _pairing_modal.visible:
+			get_viewport().set_input_as_handled()
+			_pairing_modal.close_modal()

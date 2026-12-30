@@ -6,10 +6,13 @@ class_name HeaderBar
 # Right: Rider avatar glass pill, Battery/Bluetooth/Wi-Fi icon pills, and TrainerStatusPill below BT.
 
 signal pairing_requested
+signal logs_requested
 
 var bt_button: Button
+var logs_button: Button
 var status_pill: TrainerStatusPill
 var _bt_glass_mat: ShaderMaterial
+var _logs_glass_mat: ShaderMaterial
 
 
 func _ready() -> void:
@@ -87,6 +90,9 @@ func _ready() -> void:
 	pills_row.add_child(bt_button)
 
 	pills_row.add_child(_build_icon_circle(VectorGlyph.Kind.WIFI))
+
+	logs_button = _build_logs_button()
+	pills_row.add_child(logs_button)
 
 	var status_row := HBoxContainer.new()
 	status_row.alignment = BoxContainer.ALIGNMENT_END
@@ -231,5 +237,57 @@ func _build_bluetooth_button() -> Button:
 	)
 	btn.pressed.connect(func() -> void:
 		pairing_requested.emit()
+	)
+	return btn
+
+
+func _build_logs_button() -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(92, 48)
+	btn.focus_mode = Control.FOCUS_ALL
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.text = ""
+	var empty := DesignTokens.make_empty_stylebox(0, 0)
+	btn.add_theme_stylebox_override("normal", empty)
+	btn.add_theme_stylebox_override("hover", empty)
+	btn.add_theme_stylebox_override("focus", empty)
+	btn.add_theme_stylebox_override("pressed", empty)
+	DesignTokens.attach_focus_motion(btn, 1.05)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_logs_glass_mat = DesignTokens.attach_glass_shader(
+		bg,
+		DesignTokens.GLASS_PILL,
+		Vector4(24.0, 24.0, 24.0, 24.0),
+		1.0,
+		DesignTokens.GLASS_BORDER,
+		2.0,
+		2.5
+	)
+	btn.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(center)
+
+	var lbl := Label.new()
+	lbl.text = "Logs"
+	lbl.add_theme_font_size_override("font_size", 16)
+	lbl.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(lbl)
+
+	btn.focus_entered.connect(func() -> void:
+		_logs_glass_mat.set_shader_parameter("border_width", 3.0)
+		_logs_glass_mat.set_shader_parameter("border_color", DesignTokens.BRAND_MINT)
+	)
+	btn.focus_exited.connect(func() -> void:
+		_logs_glass_mat.set_shader_parameter("border_width", 1.0)
+		_logs_glass_mat.set_shader_parameter("border_color", DesignTokens.GLASS_BORDER)
+	)
+	btn.pressed.connect(func() -> void:
+		logs_requested.emit()
 	)
 	return btn

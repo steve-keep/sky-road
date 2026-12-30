@@ -10,6 +10,17 @@ run/main_scene="res://scenes/home_hub.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon.svg"
 
+[autoload]
+
+AppLogger="*res://scripts/app_logger.gd"
+
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/enable_file_logging.pc=true
+file_logging/log_path="user://godot.log"
+file_logging/max_log_files=3
+
 [rendering]
 
 renderer/rendering_method="mobile"
