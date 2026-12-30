@@ -1,6 +1,6 @@
 # US-M11: Upgraded Route Cards with Sparklines & Glowing Focus Ring
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Game Menu Visual Polish (Sprint 2b)  
 **Area:** Godot UI / Accessibility  
 **Size:** M  

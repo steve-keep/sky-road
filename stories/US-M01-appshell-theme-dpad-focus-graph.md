@@ -1,6 +1,6 @@
 # US-M01: 10-Foot AppShell, Theme Tokens & D-Pad Focus Graph
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Godot UI / Accessibility  
 **Size:** M  

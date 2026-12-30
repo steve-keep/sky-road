@@ -1,6 +1,6 @@
 # US-M18: Godot 4 Playable Grey-Box Sector & Chase Camera
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Godot App  
 **Size:** L  

@@ -1,6 +1,6 @@
 # US-M13: Raw Data Verification, Attribution & Pipeline Path Hygiene
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Map Pipeline / Licensing  
 **Size:** M  

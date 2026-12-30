@@ -1,6 +1,6 @@
 # US-M10: Slope-Colored Elevation Chart & Cyclist Marker
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Game Menu Visual Polish (Sprint 2b)  
 **Area:** Godot UI  
 **Size:** S  

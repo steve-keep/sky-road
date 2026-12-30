@@ -1,6 +1,6 @@
 # US-M14: Single-Sector Road Extraction & Coordinate Projection
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Map Pipeline  
 **Size:** L  

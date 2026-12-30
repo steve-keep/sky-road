@@ -1,6 +1,6 @@
 # US-M15: DEM Elevation Sampling & Grade Smoothing
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Map Pipeline  
 **Size:** M  

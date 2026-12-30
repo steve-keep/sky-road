@@ -1,6 +1,6 @@
 # US-M16: Local Terrain Mesh Carving
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Mallorca Vertical Slice  
 **Area:** Map Pipeline / Godot  
 **Size:** L  

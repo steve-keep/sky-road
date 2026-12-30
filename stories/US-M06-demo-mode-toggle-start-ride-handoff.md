@@ -1,6 +1,6 @@
 # US-M06: Demo Mode Toggle & Start Ride Loading Handoff
 
-**Status:** In Review  
+**Status:** Done  
 **Epic:** Game Menu & Pre-Ride Flow (Sprint 2)  
 **Area:** Godot UI / `gdext`  
 **Size:** S  
