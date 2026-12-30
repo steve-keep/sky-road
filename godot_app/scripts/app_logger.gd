@@ -1,7 +1,8 @@
 extends Node
 
-# Persistent runtime logger autoload (accessed globally as `AppLogger`).
-# NOTE: Intentionally omits `class_name` so it does not collide with the autoload singleton name.
+# Persistent runtime logger autoload (accessed at /root/AppLogger).
+# Kept intentionally simple and explicitly typed for maximum Godot 4.3 Android compatibility.
+# NOTE: Omits `class_name` so it never collides with the autoload singleton name.
 
 const APP_LOG_PATH: String = "user://solride_debug.log"
 const GODOT_LOG_PATH: String = "user://godot.log"
@@ -14,24 +15,24 @@ var _lines: Array[String] = []
 
 func _ready() -> void:
 	log_info("BOOT", "SolRide logger initialized")
-	log_info("SYS", _build_system_summary())
+	log_info("SYS", build_system_summary())
 
 
 func log_info(tag: String, message: String) -> void:
-	_record("INFO", tag, message)
+	record_entry("INFO", tag, message)
 
 
 func log_warn(tag: String, message: String) -> void:
-	_record("WARN", tag, message)
+	record_entry("WARN", tag, message)
 
 
 func log_error(tag: String, message: String) -> void:
-	_record("ERROR", tag, message)
+	record_entry("ERROR", tag, message)
 
 
-func _record(level: String, tag: String, message: String) -> void:
-	var ts := "%.3f" % (float(Time.get_ticks_msec()) / 1000.0)
-	var line := "[%ss] [%s] [%s] %s" % [ts, level, tag, message]
+func record_entry(level: String, tag: String, message: String) -> void:
+	var secs: float = float(Time.get_ticks_msec()) / 1000.0
+	var line: String = "[" + ("%.3f" % secs) + "s] [" + level + "] [" + tag + "] " + message
 	_lines.append(line)
 	if _lines.size() > MAX_RING_LINES:
 		_lines.remove_at(0)
@@ -40,58 +41,60 @@ func _record(level: String, tag: String, message: String) -> void:
 
 
 func _append_to_file(line: String) -> void:
-	var mode := FileAccess.READ_WRITE if FileAccess.file_exists(APP_LOG_PATH) else FileAccess.WRITE
-	var file := FileAccess.open(APP_LOG_PATH, mode)
+	var file: FileAccess = null
+	if FileAccess.file_exists(APP_LOG_PATH):
+		file = FileAccess.open(APP_LOG_PATH, FileAccess.READ_WRITE)
+		if file != null:
+			file.seek_end()
+	else:
+		file = FileAccess.open(APP_LOG_PATH, FileAccess.WRITE)
 	if file == null:
 		return
-	if mode == FileAccess.READ_WRITE:
-		file.seek_end()
 	file.store_line(line)
 	file.flush()
 
 
 func get_combined_report() -> String:
-	var parts: PackedStringArray = PackedStringArray()
-	parts.append("=== SolRide Mallorca Diagnostic Log ===")
-	parts.append(_build_system_summary())
-	parts.append("")
-	parts.append("--- App Session Log (%s) ---" % APP_LOG_PATH)
+	var out: String = "=== SolRide Mallorca Diagnostic Log ===\n"
+	out += build_system_summary() + "\n\n"
+	out += "--- App Session Log (" + APP_LOG_PATH + ") ---\n"
 	if _lines.is_empty():
-		parts.append("(no session entries yet)")
+		var saved: String = _read_file_tail(APP_LOG_PATH, MAX_GODOT_LOG_BYTES)
+		if saved.is_empty():
+			out += "(no session entries yet)\n"
+		else:
+			out += saved + "\n"
 	else:
 		for line in _lines:
-			parts.append(line)
+			out += line + "\n"
 
-	parts.append("")
-	parts.append("--- Godot Engine Log (%s) ---" % GODOT_LOG_PATH)
-	var engine_tail := _read_file_tail(GODOT_LOG_PATH, MAX_GODOT_LOG_BYTES)
+	out += "\n--- Godot Engine Log (" + GODOT_LOG_PATH + ") ---\n"
+	var engine_tail: String = _read_file_tail(GODOT_LOG_PATH, MAX_GODOT_LOG_BYTES)
 	if engine_tail.is_empty():
-		parts.append("(empty or unavailable)")
+		out += "(empty or unavailable)\n"
 	else:
-		parts.append(engine_tail)
-
-	return "\n".join(parts)
+		out += engine_tail + "\n"
+	return out
 
 
 func export_report() -> Dictionary:
-	var report := get_combined_report()
+	var report: String = get_combined_report()
 	var saved_paths: PackedStringArray = PackedStringArray()
-	var last_err := ""
+	var last_err: String = ""
 
-	var user_file := FileAccess.open(EXPORT_LOG_PATH, FileAccess.WRITE)
+	var user_file: FileAccess = FileAccess.open(EXPORT_LOG_PATH, FileAccess.WRITE)
 	if user_file != null:
 		user_file.store_string(report)
 		user_file.flush()
 		saved_paths.append(ProjectSettings.globalize_path(EXPORT_LOG_PATH))
 	else:
-		last_err = "Could not write %s" % EXPORT_LOG_PATH
+		last_err = "Could not write " + EXPORT_LOG_PATH
 
-	# Also attempt saving to Downloads for easy file sharing on Android / desktop.
-	var dl_dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	var dl_dir: String = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if not dl_dir.is_empty():
-		var stamp := Time.get_datetime_string_from_system().replace(":", "-")
-		var dl_path := dl_dir.path_join("solride_debug_%s.log" % stamp)
-		var dl_file := FileAccess.open(dl_path, FileAccess.WRITE)
+		var stamp: String = Time.get_datetime_string_from_system().replace(":", "-")
+		var dl_path: String = dl_dir.path_join("solride_debug_" + stamp + ".log")
+		var dl_file: FileAccess = FileAccess.open(dl_path, FileAccess.WRITE)
 		if dl_file != null:
 			dl_file.store_string(report)
 			dl_file.flush()
@@ -104,7 +107,7 @@ func export_report() -> Dictionary:
 
 func clear_logs() -> void:
 	_lines.clear()
-	var file := FileAccess.open(APP_LOG_PATH, FileAccess.WRITE)
+	var file: FileAccess = FileAccess.open(APP_LOG_PATH, FileAccess.WRITE)
 	if file != null:
 		file.store_string("")
 		file.flush()
@@ -114,45 +117,52 @@ func clear_logs() -> void:
 func _read_file_tail(path: String, max_bytes: int) -> String:
 	if not FileAccess.file_exists(path):
 		return ""
-	var file := FileAccess.open(path, FileAccess.READ)
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return ""
-	var length := file.get_length()
+	var length: int = file.get_length()
 	if length > max_bytes:
 		file.seek(length - max_bytes)
-	var text := file.get_as_text()
+	var text: String = file.get_as_text()
 	if length > max_bytes:
-		return "...(truncated to last %d bytes)...\n%s" % [max_bytes, text]
+		return "...(truncated to last " + str(max_bytes) + " bytes)...\n" + text
 	return text
 
 
-func _build_system_summary() -> String:
-	var ver := Engine.get_version_info()
-	var core_exists := ClassDB.class_exists("SolRideCore")
-	var core_methods: PackedStringArray = PackedStringArray()
+func build_system_summary() -> String:
+	var ver: Dictionary = Engine.get_version_info()
+	var core_exists: bool = ClassDB.class_exists(&"SolRideCore")
+	var method_list: PackedStringArray = PackedStringArray()
 	if core_exists:
-		for m in ["hello_solride", "list_routes", "load_road_spline", "load_route_fallback_spline", "sample_road_spline"]:
-			if ClassDB.class_has_method("SolRideCore", m):
-				core_methods.append(m)
-	var vp_size := Vector2.ZERO
-	if get_viewport() != null:
-		vp_size = get_viewport().get_visible_rect().size
-	var active_scene := ""
-	if get_tree() != null and get_tree().current_scene != null:
-		active_scene = get_tree().current_scene.scene_file_path
+		for m in [&"hello_solride", &"list_routes", &"load_road_spline", &"load_route_fallback_spline", &"sample_road_spline"]:
+			if ClassDB.class_has_method(&"SolRideCore", m):
+				method_list.append(String(m))
+
+	var vp_w: int = 0
+	var vp_h: int = 0
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		var rect: Rect2 = vp.get_visible_rect()
+		vp_w = int(rect.size.x)
+		vp_h = int(rect.size.y)
+
+	var active_scene: String = ""
+	var tree: SceneTree = get_tree()
+	if tree != null and tree.current_scene != null:
+		active_scene = tree.current_scene.scene_file_path
+
+	var render_cfg: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "?"))
+	var driver_name: String = RenderingServer.get_current_rendering_driver_name()
+	var gpu_name: String = RenderingServer.get_video_adapter_name()
+
 	return (
-		"Godot %s | OS=%s %s | Model=%s | Renderer=%s | GPU=%s | Viewport=%dx%d | Scene=%s | SolRideCore=%s [%s]"
-		% [
-			str(ver.get("string", "?")),
-			OS.get_name(),
-			OS.get_version(),
-			OS.get_model_name(),
-			RenderingServer.get_current_rendering_method(),
-			RenderingServer.get_video_adapter_name(),
-			int(vp_size.x),
-			int(vp_size.y),
-			active_scene,
-			str(core_exists),
-			",".join(core_methods),
-		]
+		"Godot " + str(ver.get("string", "?"))
+		+ " | OS=" + OS.get_name() + " " + OS.get_version()
+		+ " | Model=" + OS.get_model_name()
+		+ " | Renderer=" + render_cfg + "/" + driver_name
+		+ " | GPU=" + gpu_name
+		+ " | Viewport=" + str(vp_w) + "x" + str(vp_h)
+		+ " | Scene=" + active_scene
+		+ " | SolRideCore=" + str(core_exists)
+		+ " [" + ",".join(method_list) + "]"
 	)

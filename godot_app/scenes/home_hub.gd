@@ -99,7 +99,7 @@ func _ready() -> void:
 	_refresh_demo_button(initial_state)
 
 	var routes := _catalog.list_routes()
-	AppLogger.log_info("HOME", "HomeHub ready: routes=%d trainer=%s" % [routes.size(), str(initial_state.get("kind", "?"))])
+	_safe_log("INFO", "HOME", "HomeHub ready: routes=%d trainer=%s" % [routes.size(), str(initial_state.get("kind", "?"))])
 	_carousel.set_routes(routes)
 	if routes.is_empty():
 		_elevation_card.set_route({})
@@ -340,7 +340,7 @@ func _begin_ride() -> void:
 	if str(state.get("kind", "disconnected")) != "connected":
 		state = _trainer_service.enable_demo_mode()
 	var route := _carousel.get_selected_route()
-	AppLogger.log_info("HOME", "Start Ride pressed: route=%s trainer=%s" % [str(route.get("id", "?")), str(state.get("kind", "?"))])
+	_safe_log("INFO", "HOME", "Start Ride pressed: route=%s trainer=%s" % [str(route.get("id", "?")), str(state.get("kind", "?"))])
 	_loading_overlay.begin_transition(route, state)
 
 
@@ -350,10 +350,10 @@ func _enter_ride_placeholder(route: Dictionary, trainer_state: Dictionary) -> vo
 	ProjectSettings.set_meta("solride_active_is_demo", is_demo)
 	ProjectSettings.set_meta("solride_active_trainer_label", str(trainer_state.get("label", "DEMO")))
 	var target := "res://scenes/ride_sector.tscn"
-	AppLogger.log_info("SCENE", "Transitioning to %s (route=%s, demo=%s)" % [target, str(route.get("id", "?")), str(is_demo)])
+	_safe_log("INFO", "SCENE", "Transitioning to %s (route=%s, demo=%s)" % [target, str(route.get("id", "?")), str(is_demo)])
 	var err := get_tree().change_scene_to_file(target)
 	if err != OK:
-		AppLogger.log_error("SCENE", "change_scene_to_file(%s) failed with error %d" % [target, err])
+		_safe_log("ERROR", "SCENE", "change_scene_to_file(%s) failed with error %d" % [target, err])
 		_loading_overlay.visible = false
 		_log_modal.open_modal("Scene load failed (err %d)" % err)
 
@@ -366,3 +366,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _pairing_modal.visible:
 			get_viewport().set_input_as_handled()
 			_pairing_modal.close_modal()
+
+
+func _safe_log(level: String, tag: String, message: String) -> void:
+	var logger: Node = get_node_or_null("/root/AppLogger")
+	if logger != null and logger.has_method("record_entry"):
+		logger.call("record_entry", level, tag, message)
+	else:
+		print("[" + level + "] [" + tag + "] " + message)

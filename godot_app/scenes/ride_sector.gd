@@ -52,15 +52,19 @@ func _ready() -> void:
 	_route_id = str(_route.get("id", "coastal_intro"))
 	_is_demo = bool(ProjectSettings.get_meta("solride_active_is_demo", true))
 	_trainer_label = str(ProjectSettings.get_meta("solride_active_trainer_label", "DEMO"))
-	AppLogger.log_info(
+	var profile_val: Variant = _route.get("elevation_profile", [])
+	var profile_pts: int = (profile_val as Array).size() if profile_val is Array else 0
+	_safe_log(
+		"INFO",
 		"RIDE",
 		"RideSector._ready route=%s demo=%s trainer=%s profile_pts=%d"
-		% [_route_id, str(_is_demo), _trainer_label, (_route.get("elevation_profile", []) as Array).size()]
+		% [_route_id, str(_is_demo), _trainer_label, profile_pts]
 	)
 
-	if ClassDB.class_exists("SolRideCore"):
-		_core = ClassDB.instantiate("SolRideCore")
-		AppLogger.log_info(
+	if ClassDB.class_exists(&"SolRideCore"):
+		_core = ClassDB.instantiate(&"SolRideCore")
+		_safe_log(
+			"INFO",
 			"RIDE",
 			"SolRideCore instantiated=%s has_load_spline=%s has_fallback=%s has_sample=%s"
 			% [
@@ -73,10 +77,11 @@ func _ready() -> void:
 		if _core is Node:
 			add_child(_core)
 	else:
-		AppLogger.log_warn("RIDE", "SolRideCore class not registered; using GDScript mirror")
+		_safe_log("WARN", "RIDE", "SolRideCore class not registered; using GDScript mirror")
 
 	_load_sector_data()
-	AppLogger.log_info(
+	_safe_log(
+		"INFO",
 		"RIDE",
 		"Loaded sector: real=%s waypoints=%d length_m=%.1f terrain_loaded=%s"
 		% [str(_is_real_sector), _waypoints.size(), _total_length_m, str(not _terrain_grid.is_empty())]
@@ -89,7 +94,8 @@ func _ready() -> void:
 	_build_rider_capsule()
 	_build_chase_camera()
 	_update_rider_and_camera(0.0, true)
-	AppLogger.log_info(
+	_safe_log(
+		"INFO",
 		"RIDE",
 		"RideSector setup complete: rider=%s cam=%s"
 		% [str(_rider_root.position), str(_camera.global_position)]
@@ -298,7 +304,7 @@ func _build_terrain_mesh() -> void:
 			quads += 2
 
 	if quads == 0:
-		AppLogger.log_warn("RIDE", "Terrain mesh skipped: 0 quads generated")
+		_safe_log("WARN", "RIDE", "Terrain mesh skipped: 0 quads generated")
 		return
 
 	st.generate_normals()
@@ -311,7 +317,7 @@ func _build_terrain_mesh() -> void:
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
 	add_child(mesh_inst)
-	AppLogger.log_info("RIDE", "Terrain mesh built: quads=%d" % quads)
+	_safe_log("INFO", "RIDE", "Terrain mesh built: quads=%d" % quads)
 
 
 func _emit_terrain_quad(
@@ -384,7 +390,7 @@ func _build_road_ribbon() -> void:
 			)
 
 	if quads == 0:
-		AppLogger.log_warn("RIDE", "Road ribbon skipped: 0 quads generated")
+		_safe_log("WARN", "RIDE", "Road ribbon skipped: 0 quads generated")
 		return
 
 	st.generate_normals()
@@ -397,7 +403,7 @@ func _build_road_ribbon() -> void:
 	road.mesh = st.commit()
 	road.material_override = mat
 	add_child(road)
-	AppLogger.log_info("RIDE", "Road ribbon built: segments=%d" % quads)
+	_safe_log("INFO", "RIDE", "Road ribbon built: segments=%d" % quads)
 
 
 func _emit_quad(
@@ -803,5 +809,13 @@ func _restart_ride() -> void:
 
 
 func _return_home() -> void:
-	AppLogger.log_info("SCENE", "Returning to home_hub.tscn")
+	_safe_log("INFO", "SCENE", "Returning to home_hub.tscn")
 	get_tree().change_scene_to_file("res://scenes/home_hub.tscn")
+
+
+func _safe_log(level: String, tag: String, message: String) -> void:
+	var logger: Node = get_node_or_null("/root/AppLogger")
+	if logger != null and logger.has_method("record_entry"):
+		logger.call("record_entry", level, tag, message)
+	else:
+		print("[" + level + "] [" + tag + "] " + message)

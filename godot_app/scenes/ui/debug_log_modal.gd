@@ -2,8 +2,8 @@ extends Control
 class_name DebugLogModal
 
 # In-app diagnostic log viewer modal (Home Hub + Ride HUD).
-# Shows combined AppLogger session entries and Godot's native user://godot.log tail,
-# with one-tap Copy to Clipboard and Save Log File actions.
+# Falls back to reading user://godot.log and user://solride_debug.log directly if
+# /root/AppLogger is unavailable, so the Logs panel can never appear empty.
 
 signal modal_closed
 
@@ -75,7 +75,9 @@ func _ready() -> void:
 	_log_view.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_log_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_log_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_view.text = "(loading logs...)"
 	_log_view.add_theme_font_size_override("font_size", 15)
+	_log_view.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	_log_view.add_theme_color_override("font_readonly_color", DesignTokens.TEXT_PRIMARY)
 	_log_view.add_theme_stylebox_override(
 		"normal",
@@ -131,9 +133,10 @@ func _ready() -> void:
 func open_modal(initial_status: String = "") -> void:
 	visible = true
 	refresh()
-	if not initial_status.is_empty():
+	if not initial_status.is_empty() and _status_label != null:
 		_status_label.text = initial_status
-	_copy_btn.grab_focus()
+	if _copy_btn != null:
+		_copy_btn.grab_focus()
 
 
 func close_modal() -> void:
@@ -141,38 +144,84 @@ func close_modal() -> void:
 	modal_closed.emit()
 
 
+func _collect_report() -> String:
+	var logger: Node = get_node_or_null("/root/AppLogger")
+	if logger != null and logger.has_method("get_combined_report"):
+		var text: String = str(logger.call("get_combined_report"))
+		if not text.is_empty():
+			return text
+
+	# Self-contained fallback when /root/AppLogger is unavailable.
+	var out: String = "=== SolRide Mallorca Diagnostic Log (Fallback Reader) ===\n"
+	out += "AppLogger node present: " + str(logger != null) + "\n"
+	out += "SolRideCore class exists: " + str(ClassDB.class_exists(&"SolRideCore")) + "\n"
+	out += "Godot: " + str(Engine.get_version_info().get("string", "?")) + " | OS: " + OS.get_name() + " " + OS.get_version() + "\n\n"
+	for path in ["user://solride_debug.log", "user://godot.log"]:
+		out += "--- " + path + " ---\n"
+		if FileAccess.file_exists(path):
+			var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+			if f != null:
+				out += f.get_as_text() + "\n"
+			else:
+				out += "(could not open)\n"
+		else:
+			out += "(file does not exist)\n"
+		out += "\n"
+	return out
+
+
 func refresh() -> void:
 	if _log_view == null:
 		return
-	var report := AppLogger.get_combined_report()
+	var report: String = _collect_report()
 	_log_view.text = report
 	_log_view.set_caret_line(maxi(0, _log_view.get_line_count() - 1))
 	_log_view.center_viewport_to_caret()
-	_status_label.text = "%d chars" % report.length()
+	if _status_label != null:
+		_status_label.text = str(report.length()) + " chars"
 
 
 func _on_copy() -> void:
-	var report := AppLogger.get_combined_report()
+	var report: String = _collect_report()
 	DisplayServer.clipboard_set(report)
-	_status_label.text = "Copied %d chars to clipboard" % report.length()
+	if _status_label != null:
+		_status_label.text = "Copied " + str(report.length()) + " chars"
 
 
 func _on_save() -> void:
-	var result: Dictionary = AppLogger.export_report()
-	if bool(result.get("ok", false)):
-		var saved_to := str(result.get("path", "")).split("\n")[0]
-		_status_label.text = "Saved: %s" % saved_to.get_file()
-		AppLogger.log_info("LOGS", "Exported log file to: %s" % str(result.get("path", "")))
-		refresh()
-		_status_label.text = "Saved: %s" % saved_to
-	else:
-		_status_label.text = "Save failed: %s" % str(result.get("error", "unknown"))
+	var logger: Node = get_node_or_null("/root/AppLogger")
+	if logger != null and logger.has_method("export_report"):
+		var result: Dictionary = logger.call("export_report")
+		if bool(result.get("ok", false)):
+			var saved_to: String = str(result.get("path", "")).split("\n")[0]
+			if logger.has_method("log_info"):
+				logger.call("log_info", "LOGS", "Exported log file to: " + str(result.get("path", "")))
+			refresh()
+			if _status_label != null:
+				_status_label.text = "Saved: " + saved_to
+		elif _status_label != null:
+			_status_label.text = "Save failed: " + str(result.get("error", "unknown"))
+		return
+
+	var report: String = _collect_report()
+	var fallback_path: String = "user://solride_export.log"
+	var f: FileAccess = FileAccess.open(fallback_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(report)
+		f.flush()
+		if _status_label != null:
+			_status_label.text = "Saved: " + ProjectSettings.globalize_path(fallback_path)
+	elif _status_label != null:
+		_status_label.text = "Save failed"
 
 
 func _on_clear() -> void:
-	AppLogger.clear_logs()
+	var logger: Node = get_node_or_null("/root/AppLogger")
+	if logger != null and logger.has_method("clear_logs"):
+		logger.call("clear_logs")
 	refresh()
-	_status_label.text = "Cleared"
+	if _status_label != null:
+		_status_label.text = "Cleared"
 
 
 func _unhandled_input(event: InputEvent) -> void:
