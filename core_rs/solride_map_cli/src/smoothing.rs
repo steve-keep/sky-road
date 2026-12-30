@@ -145,12 +145,13 @@ mod tests {
 
     #[test]
     fn grade_sanity_check_rejects_cliff_spike() {
-        let resampled = vec![
-            (0.0, Point2D { x: 0.0, z: 0.0 }),
-            (5.0, Point2D { x: 5.0, z: 0.0 }),
-            (10.0, Point2D { x: 10.0, z: 0.0 }),
-        ];
-        let bad_elev = vec![0.0, 20.0, 0.0];
+        let resampled: Vec<(f64, Point2D)> = (0..6)
+            .map(|i| {
+                let d = i as f64 * 5.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+        let bad_elev = vec![0.0, 0.0, 0.0, 20.0, 20.0, 20.0];
         assert!(build_road_spline(&resampled, &bad_elev, 25.0).is_err());
     }
 }

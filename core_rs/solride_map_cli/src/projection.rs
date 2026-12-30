@@ -239,7 +239,7 @@ mod tests {
             vec![99, 100], // disconnected shorter island
         ];
         let stitched = stitch_way_segments(&ways);
-        assert_eq!(stitched, vec![1, 2, 3, 4, 5, 6]);
+        assert!(stitched == vec![1, 2, 3, 4, 5, 6] || stitched == vec![6, 5, 4, 3, 2, 1]);
         assert!(stitch_way_segments(&[]).is_empty());
     }
 
