@@ -22,4 +22,8 @@ Scenario: Bottom action bar matches sunset glass styling
 ```
 
 ### Notes
-`StartRideCTA`: `radius_pill`, height `64px`, padding `space_xl` (`32px`), fill `grad_primary_cta` (`#FF7A7A -> #2EC4B6`), label `Start Ride · <Route Name>` + cyclist icon. Focused: 3px white/coral outer ring + `1.04x` scale. Pressed: `0.98x` scale + 10% brightness drop. `DemoModeButton`: `radius_pill`, height `64px`, padding `space_lg` (`24px`), fill `glass_pill`, 1px `glass_border`. Focused: 3px `brand_mint` ring + `1.04x` scale. See `docs/design-system.md` v3 section 5.4.
+`StartRideCTA`: `radius_pill`, height `64px`, padding `space_xl` (`32px`), fill `grad_primary_cta` (`#FF7A7A -> #2EC4B6`), label `Start Ride · <Route Name>` + cyclist icon. Focused: 3px white/coral outer ring + `1.04x` scale. Pressed: `0.98x` scale + 10% brightness drop. `DemoModeButton`: `radius_pill`, height `64px`, padding `space_lg` (`24px`), fill `glass_pill`, 1px `glass_border`. Focused: 3px `brand_mint` ring + `1.04x` scale.
+
+Visual mock: `assets/mocks/sunset-glassmorphism-mock.jpg`
+
+See `docs/design-system.md` v3 section 5.4.

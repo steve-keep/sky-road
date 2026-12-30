@@ -22,4 +22,6 @@ Scenario: Elevation curve renders gradient bands and labeled axes
 ```
 
 ### Notes
-Chart uses `grad_chart_easy` gradient (`#2EC4B6 -> #FF7A7A -> #2EC4B6`) for slope-colored elevation line. Axis ticks use `text_muted` (`#CBD5E1`). Dotted gridlines at 10% white. Elevation points sourced from `solride_core::route_loader` (stubbed ~20–40 points per route). See `docs/design-system.md` v3 sections 3 and 5.2.
+Chart uses `grad_chart_easy` gradient (`#2EC4B6 -> #FF7A7A -> #2EC4B6`) for slope-colored elevation line.
+
+Visual mock: `assets/mocks/sunset-glassmorphism-mock.jpg` Axis ticks use `text_muted` (`#CBD5E1`). Dotted gridlines at 10% white. Elevation points sourced from `solride_core::route_loader` (stubbed ~20–40 points per route). See `docs/design-system.md` v3 sections 3 and 5.2.

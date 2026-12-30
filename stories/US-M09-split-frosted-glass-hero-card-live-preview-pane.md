@@ -26,4 +26,6 @@ Scenario: Glassmorphism respects mobile/TV frame pacing
 ```
 
 ### Notes
-Hero card uses `glass_hero` token (`#1A222BA8`, 66% alpha + blur shader) with `radius_lg` (`24px`) and 58% / 42% horizontal split. Right pane is full-bleed scenic photo matching the selected route. See `docs/design-system.md` v3 section 5.2.
+Hero card uses `glass_hero` token (`#1A222BA8`, 66% alpha + blur shader) with `radius_lg` (`24px`) and 58% / 42% horizontal split.
+
+Visual mock: `assets/mocks/sunset-glassmorphism-mock.jpg` Right pane is full-bleed scenic photo matching the selected route. See `docs/design-system.md` v3 section 5.2.

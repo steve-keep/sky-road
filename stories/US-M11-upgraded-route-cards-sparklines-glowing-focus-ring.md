@@ -21,4 +21,8 @@ Scenario: Active route card shows Selected chip and gradient focus ring
 ```
 
 ### Notes
-Route cards use `glass_card` (`#1A222BCC`, 80% alpha) by default, `glass_card_focus` (`#222E3AE6`, 90% alpha) when focused/selected, `radius_md` (`16px`), height `132px`, `space_md` (`16px`) gap. Focus ring uses `grad_focus_ring` (`#2EC4B6 -> #FF8A8A`, 3px). Pressed state uses 3px `brand_coral` border + `0.98x` scale. See `docs/design-system.md` v3 section 5.3.
+Route cards use `glass_card` (`#1A222BCC`, 80% alpha) by default, `glass_card_focus` (`#222E3AE6`, 90% alpha) when focused/selected, `radius_md` (`16px`), height `132px`, `space_md` (`16px`) gap. Focus ring uses `grad_focus_ring` (`#2EC4B6 -> #FF8A8A`, 3px). Pressed state uses 3px `brand_coral` border + `0.98x` scale.
+
+Visual mock: `assets/mocks/sunset-glassmorphism-mock.jpg`
+
+See `docs/design-system.md` v3 section 5.3.

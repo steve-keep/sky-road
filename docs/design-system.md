@@ -14,6 +14,7 @@ Token-driven, component-level design system for Godot 4.3+ (`godot_app/themes/so
     * `coll_de_soller` — Olive-grove switchbacks (`34740.jpg`)
     * `cap_de_formentor` — Coastal cliff & lighthouse (`34742.jpg`)
     * `sa_calobra` — Gorge hairpin ascent (`34743.jpg`)
+  * Target UI mockup: `assets/mocks/sunset-glassmorphism-mock.jpg`
 
 ---
 

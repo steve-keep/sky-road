@@ -27,4 +27,6 @@ Scenario: Header bar renders brand, breadcrumb, avatar, and status pills
 ```
 
 ### Notes
-Full-bleed background artwork ignores overscan and fills 100% viewport. Foreground contrast maintained via `scrim_backdrop` token (`#0F141940`, 25% alpha). Crossfade duration <= 300ms. See `docs/design-system.md` v3 sections 1, 2, and 5.1.
+Full-bleed background artwork ignores overscan and fills 100% viewport.
+
+Visual mock: `assets/mocks/sunset-glassmorphism-mock.jpg` Foreground contrast maintained via `scrim_backdrop` token (`#0F141940`, 25% alpha). Crossfade duration <= 300ms. See `docs/design-system.md` v3 sections 1, 2, and 5.1.
