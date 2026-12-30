@@ -1,8 +1,9 @@
 $schema: 'https://moonrepo.dev/schemas/project.json'
 
 language: 'rust'
-toolchain: 'system'
-type: 'library'
+layer: 'library'
+toolchains:
+  default: 'system'
 
 fileGroups:
   sources:

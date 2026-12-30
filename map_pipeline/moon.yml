@@ -1,8 +1,9 @@
 $schema: 'https://moonrepo.dev/schemas/project.json'
 
 language: 'unknown'
-toolchain: 'system'
-type: 'tool'
+layer: 'tool'
+toolchains:
+  default: 'system'
 
 # Placeholder: offline OSM/DEM map scripts are not yet added under map_pipeline/.
 # Route generation CLI crate currently lives at core_rs/solride_map_cli/.

@@ -7,5 +7,5 @@ projects:
   map-pipeline: 'map_pipeline'
 
 vcs:
-  manager: 'git'
+  client: 'git'
   defaultBranch: 'main'

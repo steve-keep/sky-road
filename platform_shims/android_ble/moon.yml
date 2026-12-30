@@ -1,8 +1,9 @@
 $schema: 'https://moonrepo.dev/schemas/project.json'
 
 language: 'kotlin'
-toolchain: 'system'
-type: 'library'
+layer: 'library'
+toolchains:
+  default: 'system'
 
 fileGroups:
   sources:
