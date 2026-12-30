@@ -1,0 +1,51 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'unknown'
+toolchain: 'system'
+type: 'application'
+
+# godot_app/addons/solride_core.gdextension loads libsolride_core built from core_rs.
+dependsOn:
+  - 'core-rs'
+
+fileGroups:
+  sources:
+    - 'project.godot'
+    - 'addons/**/*'
+    - 'assets/**/*'
+    - 'scenes/**/*'
+    - 'scripts/**/*'
+    - 'shaders/**/*'
+    - 'themes/**/*'
+    - 'icon.svg'
+    - 'validate_assets.py'
+
+tasks:
+  # Lightweight check verifying res:// references exist and class_name declarations are unique.
+  # Does not require Godot binary or Android export templates.
+  validate-assets:
+    command: 'python3 validate_assets.py'
+    inputs:
+      - '@globs(sources)'
+    options:
+      cache: true
+      runInCI: true
+
+  # Optional local/CI Godot import check; requires Godot 4.3+ installed on PATH.
+  import-check:
+    command: 'godot --headless --path . --import --quit'
+    deps:
+      - 'core-rs:build-host'
+    inputs:
+      - '@globs(sources)'
+    options:
+      cache: false
+      runInCI: false
+
+  check:
+    command: 'noop'
+    deps:
+      - 'validate-assets'
+    options:
+      cache: false
+      runInCI: false

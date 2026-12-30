@@ -22,7 +22,8 @@ Instructions for AI agents working in this repository.
 - When scope, architecture, or a durable decision changes, update the affected document
   in the same change.
 - Do not commit or push unless the user asks for it.
+- Prefer `moon run <project>:<task>` (e.g., `moon run :check`, `moon run core-rs:check`, `moon run android-ble:check`, `moon run godot-app:validate-assets`) when running checks instead of invoking nested `cargo`/`./gradlew` commands directly, unless `moon` is unavailable on the host.
 
 ## Current state
 
-Project scaffold with README, PRD, HLD, AGENTS.md, Sprint 1 (`US-F01`–`US-F08`), Sprint 2 (`US-M01`–`US-M07`), and Sprint 2b (`US-M08`–`US-M12`) user stories under `stories/`, the design system at `docs/design-system.md` (DLS v3), and 10 accepted Architecture Decision Records under `docs/adr/`.
+Project scaffold with README, PRD, HLD, AGENTS.md, `moon` workspace config (`.moon/` + per-project `moon.yml` using `system` toolchains), Sprint 1 (`US-F01`–`US-F08`), Sprint 2 (`US-M01`–`US-M07`), and Sprint 2b (`US-M08`–`US-M12`) user stories under `stories/`, the design system at `docs/design-system.md` (DLS v3), and 10 accepted Architecture Decision Records under `docs/adr/`.

@@ -1,0 +1,83 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'rust'
+toolchain: 'system'
+type: 'library'
+
+fileGroups:
+  sources:
+    - 'Cargo.toml'
+    - 'Cargo.lock'
+    - '.cargo/config.toml'
+    - '*/Cargo.toml'
+    - '*/src/**/*'
+  tests:
+    - '*/tests/**/*'
+
+tasks:
+  fmt:
+    command: 'cargo fmt --check'
+    inputs:
+      - '@globs(sources)'
+      - '@globs(tests)'
+    options:
+      cache: true
+      runInCI: true
+
+  clippy:
+    command: 'cargo clippy --workspace --all-targets -- -D warnings'
+    inputs:
+      - '@globs(sources)'
+      - '@globs(tests)'
+    options:
+      cache: true
+      runInCI: true
+
+  cov:
+    command: "cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\\.rs|main\\.rs)$' --fail-under-lines 80"
+    inputs:
+      - '@globs(sources)'
+      - '@globs(tests)'
+    options:
+      cache: true
+      runInCI: true
+
+  bdd:
+    command: 'cargo test -p solride_core --test bdd'
+    inputs:
+      - '@globs(sources)'
+      - '@globs(tests)'
+    options:
+      cache: true
+      runInCI: true
+
+  check-sqlite:
+    command: 'cargo check -p solride_core --features sqlite'
+    inputs:
+      - '@globs(sources)'
+    options:
+      cache: true
+      runInCI: true
+
+  # Host shared library consumed by Godot headless import (res://../core_rs/target/debug/libsolride_core.so).
+  # Intentionally uncached so moon never caches target/.
+  build-host:
+    command: 'cargo build -p solride_core'
+    inputs:
+      - '@globs(sources)'
+    options:
+      cache: false
+      runInCI: false
+
+  check:
+    command: 'noop'
+    deps:
+      - 'fmt'
+      - 'clippy'
+      - 'cov'
+      - 'bdd'
+      - 'check-sqlite'
+    options:
+      cache: false
+      runInCI: false
+      runDepsInParallel: false

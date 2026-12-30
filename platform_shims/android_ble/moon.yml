@@ -1,0 +1,43 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'kotlin'
+toolchain: 'system'
+type: 'library'
+
+fileGroups:
+  sources:
+    - 'build.gradle.kts'
+    - 'settings.gradle.kts'
+    - 'gradle.properties'
+    - 'consumer-rules.pro'
+    - 'gradle/wrapper/**/*'
+    - 'src/**/*'
+
+tasks:
+  build:
+    command: './gradlew assembleRelease'
+    inputs:
+      - '@globs(sources)'
+    outputs:
+      - 'build/outputs/aar'
+    options:
+      cache: true
+      runInCI: true
+
+  test:
+    command: './gradlew testDebugUnitTest'
+    inputs:
+      - '@globs(sources)'
+    options:
+      cache: true
+      runInCI: true
+
+  check:
+    command: 'noop'
+    deps:
+      - 'build'
+      - 'test'
+    options:
+      cache: false
+      runInCI: false
+      runDepsInParallel: false

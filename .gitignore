@@ -6,6 +6,9 @@ Cargo.lock
 # Harness scratch / build artifacts (exec-capable scratch, not committed)
 .harness-scratch/
 
+# moon
+.moon/cache/
+
 # Godot
 .godot/
 *.import

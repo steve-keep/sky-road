@@ -16,13 +16,12 @@ jobs:
   rust-quality-gates:
     name: Rust Lint, Coverage & BDD
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: core_rs
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -37,13 +36,16 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      - name: Check formatting
-        run: cargo fmt --check
+      - name: Setup moon (system toolchains)
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: false
 
-      - name: Run Clippy lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run Rust lint, BDD, and sqlite feature checks via moon
+        run: moon ci core-rs:fmt core-rs:clippy core-rs:bdd core-rs:check-sqlite
 
       - name: Run unit tests with >= 80% line coverage gate
+        working-directory: core_rs
         run: |
           IGNORE='(gdext_bridge\.rs|main\.rs)$'
           cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" --no-report
@@ -61,22 +63,15 @@ jobs:
             core_rs/lcov.info
           if-no-files-found: warn
 
-      - name: Run BDD test suite
-        run: cargo test -p solride_core --test bdd
-
-      - name: Check sqlite feature compilation
-        run: cargo check -p solride_core --features sqlite
-
   android-ble-shim:
     name: Android BLE Shim AAR
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: platform_shims/android_ble
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -89,5 +84,28 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0"
 
-      - name: Build placeholder AAR and run unit tests
-        run: ./gradlew assembleRelease testDebugUnitTest
+      - name: Setup moon (system toolchains)
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: false
+
+      - name: Build placeholder AAR and run unit tests via moon
+        run: moon ci android-ble:build android-ble:test
+
+  godot-asset-validation:
+    name: Godot Asset Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup moon (system toolchains)
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: false
+
+      - name: Validate Godot res:// references and class_name declarations
+        run: moon ci godot-app:validate-assets

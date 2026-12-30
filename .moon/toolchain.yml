@@ -1,0 +1,4 @@
+$schema: 'https://moonrepo.dev/schemas/toolchain.json'
+
+# Use system toolchains only (host/CI binaries on PATH).
+# Do NOT configure moon/proto to auto-install or manage Rust, Android SDK, NDK, JDK, Gradle, or Godot.

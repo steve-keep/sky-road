@@ -1,0 +1,11 @@
+$schema: 'https://moonrepo.dev/schemas/workspace.json'
+
+projects:
+  core-rs: 'core_rs'
+  android-ble: 'platform_shims/android_ble'
+  godot-app: 'godot_app'
+  map-pipeline: 'map_pipeline'
+
+vcs:
+  manager: 'git'
+  defaultBranch: 'main'

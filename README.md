@@ -60,7 +60,17 @@ solride/
 
 ### Build & Test
 
-Run all local checks in a single command from the repo root:
+Run all project checks via [moon](https://moonrepo.dev) (uses host `system` toolchains—no auto-installed runtimes):
+
+```bash
+moon run :check                 # run aggregate check across all projects
+moon run core-rs:check          # Rust fmt, clippy, cov, bdd, check-sqlite
+moon run android-ble:check      # Kotlin BLE shim assembleRelease + testDebugUnitTest
+moon run godot-app:check        # lightweight res:// asset & class_name validation
+moon ci                         # run affected CI tasks only
+```
+
+Or run the raw commands directly from the repo root:
 
 ```bash
 (cd core_rs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\.rs|main\.rs)$' --fail-under-lines 80 && cargo test -p solride_core --test bdd && cargo check -p solride_core --features sqlite) && (cd platform_shims/android_ble && ./gradlew assembleRelease testDebugUnitTest)
@@ -79,6 +89,9 @@ cargo check -p solride_core --features sqlite
 
 # Android BLE shim (Kotlin AAR)
 cd ../platform_shims/android_ble && ./gradlew assembleRelease testDebugUnitTest
+
+# Godot asset & class_name check (no Godot binary or export templates required)
+cd ../../godot_app && python3 validate_assets.py
 ```
 
 The MVP builds on Godot 4.3+ with Rust via GDExtension. See `docs/prd.md#11-tech-stack-recommendation` for the full stack, and `docs/prd.md#15-rollout--next-steps` for the Week 1 technical spike plan.
