@@ -110,17 +110,34 @@ jobs:
           unzip -q /tmp/templates.tpz -d /tmp/templates
           mv /tmp/templates/templates/* "$TEMPLATE_DIR/"
 
-      - name: Generate debug keystore, Godot editor settings & Android export preset
+      - name: Configure persistent signing keystore, Godot editor settings & Android export preset
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_ALIAS || 'androiddebugkey' }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASS || 'android' }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.tag.outputs.name }}
         run: |
           set -euo pipefail
           KEYSTORE_PATH="/tmp/solride-debug.keystore"
-          keytool -genkeypair -v \
-            -keystore "$KEYSTORE_PATH" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=SolRide Debug,O=SolRide,C=ES"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "Using persistent signing keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret."
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
+          elif [ -f "debug.keystore" ]; then
+            echo "Using persistent signing keystore from repo debug.keystore."
+            cp "debug.keystore" "$KEYSTORE_PATH"
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Using persistent signing keystore from repo debug.keystore.base64."
+            tr -d '\r\n ' < "debug.keystore.base64" | base64 -d > "$KEYSTORE_PATH"
+          else
+            echo "::error::No persistent signing keystore found. Set GitHub Actions secret ANDROID_DEBUG_KEYSTORE_BASE64 (and optional ANDROID_DEBUG_KEYSTORE_ALIAS / ANDROID_DEBUG_KEYSTORE_PASS) so APKs can update in place without uninstalling."
+            exit 1
+          fi
+
+          # Fail early if keystore alias or password is wrong.
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEYSTORE_ALIAS" >/dev/null
+          echo "Signing certificate fingerprint:"
+          keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEYSTORE_ALIAS" | grep -E 'Alias name:|SHA256:'
 
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
@@ -130,8 +147,8 @@ jobs:
           export/android/android_sdk_path = "${ANDROID_HOME}"
           export/android/java_sdk_path = "${JAVA_HOME}"
           export/android/debug_keystore = "${KEYSTORE_PATH}"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
+          export/android/debug_keystore_user = "${KEYSTORE_ALIAS}"
+          export/android/debug_keystore_pass = "${KEYSTORE_PASS}"
           EOF
           cp "$HOME/.config/godot/editor_settings-4.3.tres" "$HOME/.config/godot/editor_settings-4.tres"
 
@@ -159,17 +176,20 @@ jobs:
           architectures/x86_64=false
           package/unique_name="com.solride.mallorca.scaffold"
           package/name="SolRide Mallorca"
+          version/code=${VERSION_CODE}
+          version/name="${VERSION_NAME}"
           keystore/debug="${KEYSTORE_PATH}"
-          keystore/debug_user="androiddebugkey"
-          keystore/debug_password="android"
+          keystore/debug_user="${KEYSTORE_ALIAS}"
+          keystore/debug_password="${KEYSTORE_PASS}"
           EOF
 
-      - name: Export placeholder debug Android APK with Godot headless
+      - name: Export Android APK with Godot headless
         run: |
           mkdir -p dist
           godot --headless --path godot_app --import
           godot --headless --verbose --path godot_app --export-debug "Android" "../dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
+          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs "dist/${APK_NAME}" | grep -E 'Signer #1 certificate SHA-256'
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
