@@ -12,7 +12,7 @@ dependsOn:
 
 tasks:
   check:
-    command: 'echo "map_pipeline is currently a placeholder (no pipeline scripts yet; CLI crate is in core_rs/solride_map_cli)."'
+    script: 'echo "map_pipeline is currently a placeholder (no pipeline scripts yet; CLI crate is in core_rs/solride_map_cli)."'
     options:
       cache: false
       runInCI: false

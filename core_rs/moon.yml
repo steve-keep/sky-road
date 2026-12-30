@@ -35,7 +35,7 @@ tasks:
       runInCI: true
 
   cov:
-    command: "cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\\.rs|main\\.rs)$' --fail-under-lines 80"
+    script: "cargo llvm-cov --workspace --ignore-filename-regex '(gdext_bridge\\.rs|main\\.rs)$' --fail-under-lines 80"
     inputs:
       - '@globs(sources)'
       - '@globs(tests)'
