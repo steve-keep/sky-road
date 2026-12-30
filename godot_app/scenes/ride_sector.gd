@@ -57,8 +57,7 @@ func _ready() -> void:
 	_safe_log(
 		"INFO",
 		"RIDE",
-		"RideSector._ready route=%s demo=%s trainer=%s profile_pts=%d"
-		% [_route_id, str(_is_demo), _trainer_label, profile_pts]
+		"RideSector._ready route=" + _route_id + " demo=" + str(_is_demo) + " trainer=" + _trainer_label + " profile_pts=" + str(profile_pts)
 	)
 
 	if ClassDB.class_exists(&"SolRideCore"):
@@ -66,16 +65,13 @@ func _ready() -> void:
 		_safe_log(
 			"INFO",
 			"RIDE",
-			"SolRideCore instantiated=%s has_load_spline=%s has_fallback=%s has_sample=%s"
-			% [
-				str(_core != null),
-				str(_core != null and _core.has_method("load_road_spline")),
-				str(_core != null and _core.has_method("load_route_fallback_spline")),
-				str(_core != null and _core.has_method("sample_road_spline")),
-			]
+			"SolRideCore instantiated=" + str(_core != null)
+			+ " has_load_spline=" + str(_core != null and _core.has_method("load_road_spline"))
+			+ " has_fallback=" + str(_core != null and _core.has_method("load_route_fallback_spline"))
+			+ " has_sample=" + str(_core != null and _core.has_method("sample_road_spline"))
 		)
 		if _core is Node:
-			add_child(_core)
+			add_child(_core as Node)
 	else:
 		_safe_log("WARN", "RIDE", "SolRideCore class not registered; using GDScript mirror")
 
@@ -83,8 +79,10 @@ func _ready() -> void:
 	_safe_log(
 		"INFO",
 		"RIDE",
-		"Loaded sector: real=%s waypoints=%d length_m=%.1f terrain_loaded=%s"
-		% [str(_is_real_sector), _waypoints.size(), _total_length_m, str(not _terrain_grid.is_empty())]
+		"Loaded sector: real=" + str(_is_real_sector)
+		+ " waypoints=" + str(_waypoints.size())
+		+ " length_m=" + ("%.1f" % _total_length_m)
+		+ " terrain_loaded=" + str(not _terrain_grid.is_empty())
 	)
 	_build_hud()
 	_setup_environment()
@@ -97,8 +95,7 @@ func _ready() -> void:
 	_safe_log(
 		"INFO",
 		"RIDE",
-		"RideSector setup complete: rider=%s cam=%s"
-		% [str(_rider_root.position), str(_camera.global_position)]
+		"RideSector setup complete: rider=" + str(_rider_root.position) + " cam=" + str(_camera.global_position)
 	)
 
 
@@ -185,7 +182,7 @@ func _load_fallback_profile() -> void:
 	else:
 		# Last-resort flat 500 m grey-box test strip if no route metadata was passed.
 		for i in range(21):
-			var dist := i * 25.0
+			var dist: float = float(i) * 25.0
 			_waypoints.append({
 				"distance_m": dist,
 				"x": sin(dist * 0.008) * 14.0,
@@ -327,9 +324,10 @@ func _emit_terrain_quad(
 	p01: Vector3,
 	p11: Vector3
 ) -> void:
-	for p in [p00, p10, p11, p00, p11, p01]:
-		var t := clampf((p.y - 5.0) / 80.0, 0.0, 1.0)
-		var col := Color("#7F8C65").lerp(Color("#C2B59B"), t)
+	var verts: Array[Vector3] = [p00, p10, p11, p00, p11, p01]
+	for p in verts:
+		var t: float = clampf((p.y - 5.0) / 80.0, 0.0, 1.0)
+		var col: Color = Color("#7F8C65").lerp(Color("#C2B59B"), t)
 		st.set_color(col)
 		st.add_vertex(p)
 
@@ -414,7 +412,8 @@ func _emit_quad(
 	b1: Vector3,
 	col: Color
 ) -> void:
-	for v in [a0, b1, a1, a0, b0, b1]:
+	var verts: Array[Vector3] = [a0, b1, a1, a0, b0, b1]
+	for v in verts:
 		st.set_color(col)
 		st.add_vertex(v)
 
@@ -432,8 +431,9 @@ func _build_distance_markers() -> void:
 			fwd = Vector3.FORWARD
 		fwd = fwd.normalized()
 		var right := fwd.cross(Vector3.UP).normalized()
-		for side in [-1.0, 1.0]:
-			var p := pos + right * (side * (ROAD_HALF_W + 0.9)) + Vector3(0.0, 0.75, 0.0)
+		var sides: Array[float] = [-1.0, 1.0]
+		for side in sides:
+			var p: Vector3 = pos + right * (side * (ROAD_HALF_W + 0.9)) + Vector3(0.0, 0.75, 0.0)
 			transforms.append(Transform3D(Basis.IDENTITY, p))
 		d += POST_INTERVAL_M
 
@@ -544,7 +544,7 @@ func _build_hud() -> void:
 	title.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	top_info.add_child(title)
 
-	var source_text := "REAL SECTOR" if _is_real_sector else "PREVIEW · run map-pipeline:build-sector"
+	var source_text: String = "REAL SECTOR" if _is_real_sector else "PREVIEW · run map-pipeline:build-sector"
 	var meta := Label.new()
 	meta.text = "%s  ·  %s" % [("DEMO" if _is_demo else _trainer_label), source_text]
 	meta.add_theme_font_size_override("font_size", 14)
@@ -715,9 +715,9 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	if _speed_label != null:
 		_speed_label.text = "%.1f km/h" % _speed_kmh
 		_dist_label.text = "%.2f / %.2f km" % [_distance_m / 1000.0, _total_length_m / 1000.0]
-		var arrow := "▲ " if grade > 0.4 else ("▼ " if grade < -0.4 else "— ")
+		var arrow: String = "▲ " if grade > 0.4 else ("▼ " if grade < -0.4 else "— ")
 		_grade_label.text = "%s%.1f%%" % [arrow, grade]
-		var grade_col := (
+		var grade_col: Color = (
 			DesignTokens.BRAND_CORAL_LIGHT
 			if grade > 4.0
 			else (DesignTokens.BRAND_MINT if grade >= -1.0 else DesignTokens.BRAND_AMBER)

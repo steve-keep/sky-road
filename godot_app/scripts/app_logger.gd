@@ -133,8 +133,15 @@ func build_system_summary() -> String:
 	var ver: Dictionary = Engine.get_version_info()
 	var core_exists: bool = ClassDB.class_exists(&"SolRideCore")
 	var method_list: PackedStringArray = PackedStringArray()
+	var core_methods: Array[StringName] = [
+		&"hello_solride",
+		&"list_routes",
+		&"load_road_spline",
+		&"load_route_fallback_spline",
+		&"sample_road_spline",
+	]
 	if core_exists:
-		for m in [&"hello_solride", &"list_routes", &"load_road_spline", &"load_route_fallback_spline", &"sample_road_spline"]:
+		for m in core_methods:
 			if ClassDB.class_has_method(&"SolRideCore", m):
 				method_list.append(String(m))
 
@@ -152,15 +159,16 @@ func build_system_summary() -> String:
 		active_scene = tree.current_scene.scene_file_path
 
 	var render_cfg: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "?"))
-	var driver_name: String = RenderingServer.get_current_rendering_driver_name()
+	var driver_name: String = str(ProjectSettings.get_setting("rendering/rendering_device/driver", "?"))
 	var gpu_name: String = RenderingServer.get_video_adapter_name()
+	var api_ver: String = RenderingServer.get_video_adapter_api_version()
 
 	return (
 		"Godot " + str(ver.get("string", "?"))
 		+ " | OS=" + OS.get_name() + " " + OS.get_version()
 		+ " | Model=" + OS.get_model_name()
 		+ " | Renderer=" + render_cfg + "/" + driver_name
-		+ " | GPU=" + gpu_name
+		+ " | GPU=" + gpu_name + " (" + api_ver + ")"
 		+ " | Viewport=" + str(vp_w) + "x" + str(vp_h)
 		+ " | Scene=" + active_scene
 		+ " | SolRideCore=" + str(core_exists)

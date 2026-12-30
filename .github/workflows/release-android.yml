@@ -189,6 +189,20 @@ jobs:
         run: |
           mkdir -p dist
           godot --headless --path godot_app --import
+          FAILED=0
+          for f in $(find godot_app -name '*.gd' | sort); do
+            rel="res://${f#godot_app/}"
+            echo "Checking $rel"
+            OUT="$(godot --headless --path godot_app --check-only --script "$rel" 2>&1 || true)"
+            if printf '%s\n' "$OUT" | grep -qE 'Parse Error:|SCRIPT ERROR:'; then
+              printf '%s\n' "$OUT"
+              FAILED=1
+            fi
+          done
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::One or more GDScript files failed Godot 4.3 parse check."
+            exit 1
+          fi
           godot --headless --verbose --path godot_app --export-debug "Android" "../dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
           "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs "dist/${APK_NAME}" | grep -E 'Signer #1 certificate SHA-256'
