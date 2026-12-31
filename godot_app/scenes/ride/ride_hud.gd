@@ -43,7 +43,7 @@ func setup(
 	margin.add_theme_constant_override("margin_left", 48)
 	margin.add_theme_constant_override("margin_right", 48)
 	margin.add_theme_constant_override("margin_top", 28)
-	margin.add_theme_constant_override("margin_bottom", 26)
+	margin.add_theme_constant_override("margin_bottom", 36)
 	root.add_child(margin)
 
 	var layout := VBoxContainer.new()
@@ -132,7 +132,7 @@ func setup(
 	var bottom_col := VBoxContainer.new()
 	bottom_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom_col.alignment = BoxContainer.ALIGNMENT_END
-	bottom_col.add_theme_constant_override("separation", 10)
+	bottom_col.add_theme_constant_override("separation", 14)
 	layout.add_child(bottom_col)
 
 	var pill_center := CenterContainer.new()
@@ -167,7 +167,8 @@ func setup(
 
 	var hint_wrap := MarginContainer.new()
 	hint_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hint_wrap.add_theme_constant_override("margin_top", 2)
+	hint_wrap.add_theme_constant_override("margin_top", 6)
+	hint_wrap.add_theme_constant_override("margin_bottom", 4)
 	bottom_col.add_child(hint_wrap)
 
 	var hint := Label.new()

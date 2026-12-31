@@ -116,7 +116,34 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 					poppy_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 					poppy_c.append(Color(phase, 0.0, 0.0, 1.0))
 
-		d += 12.5 if d < 900.0 else 22.0
+		# Budget-safe opening cliff-toe storytelling accents (0 extra draw calls): boulders,
+		# maquis scrub, and red poppies hugging the lower left cliff toe and right verge.
+		if d < 520.0:
+			var toe_side: float = -1.0 if (int(d) % 2 == 0) else 1.0
+			var toe_off: float = rng.randf_range(5.8, 8.8) if toe_side < 0.0 else rng.randf_range(5.9, 9.2)
+			var tx: float = pos.x + right.x * (toe_side * toe_off) + fwd.x * rng.randf_range(-4.0, 4.0)
+			var tz: float = pos.z + right.z * (toe_side * toe_off) + fwd.z * rng.randf_range(-4.0, 4.0)
+			var ty: float = float(terrain_fn.call(tx, tz, d))
+			if ty >= 1.1 and ty > -9000.0:
+				var tyaw: float = rng.randf_range(0.0, TAU)
+				var tphase: float = rng.randf()
+				var troll: float = rng.randf()
+				var tfp: Dictionary = _sample_footprint(terrain_fn, tx, tz, 0.72, d, ty)
+				if bool(tfp["valid"]) and float(tfp["slope"]) <= 0.56:
+					if troll < 0.36:
+						var bsc: float = rng.randf_range(0.68, 1.18)
+						var bb: Basis = Basis(Vector3.UP, tyaw) * Basis(Vector3.RIGHT, rng.randf_range(-0.12, 0.12))
+						boulder_xf.append(Transform3D(bb.scaled(Vector3.ONE * bsc), Vector3(tx, float(tfp["min_y"]) - 0.34, tz)))
+					elif troll < 0.72:
+						var ssc: float = rng.randf_range(0.75, 1.24)
+						scrub_xf.append(Transform3D(Basis(Vector3.UP, tyaw).scaled(Vector3.ONE * ssc), Vector3(tx, float(tfp["min_y"]) - 0.14, tz)))
+						scrub_c.append(Color(tphase, 0.0, 0.0, 1.0))
+					else:
+						var psc: float = rng.randf_range(0.85, 1.32)
+						poppy_xf.append(Transform3D(Basis(Vector3.UP, tyaw).scaled(Vector3.ONE * psc), Vector3(tx, float(tfp["min_y"]) - 0.06, tz)))
+						poppy_c.append(Color(tphase, 0.0, 0.0, 1.0))
+
+		d += 12.5 if d < 700.0 else 24.0
 
 	var wind_shader: Shader = preload(WIND_SHADER_PATH)
 	if not olive_xf.is_empty():

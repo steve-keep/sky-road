@@ -395,9 +395,9 @@ func _setup_environment() -> void:
 	sun.light_energy = 0.92
 	sun.light_indirect_energy = 0.50
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.025
-	sun.shadow_normal_bias = 0.85
-	sun.shadow_blur = 1.25
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.0
+	sun.shadow_blur = 1.85
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 125.0
 	sun.directional_shadow_fade_start = 0.80
@@ -457,11 +457,10 @@ func _build_terrain_mesh() -> void:
 				_emit_terrain_quad(st, p01, p11, p00, p10, 0.0, 0.0)
 				quads += 1
 	else:
-		# Higher-resolution coastal cross-section gives sculpted limestone cliff ledges on the left
-		# and smooth sea-facing terraces on the right. Inner vertices sit strictly below the road deck
-		# and shoulder curb apron (y = -0.32 m) so zero terrain ever pokes through or leaves a blue gap.
-		var left_offsets: Array[float] = [-(ROAD_HALF_W - 1.0), -(ROAD_HALF_W + 0.5), -6.2, -9.2, -13.5, -19.5, -28.0, -42.0, -64.0, -90.0]
-		var right_offsets: Array[float] = [ROAD_HALF_W - 1.0, ROAD_HALF_W + 0.5, 6.0, 9.2, 14.5, 22.5, 34.0, 50.0, 72.0]
+		# Inner terrain vertices sit strictly below the road deck and shoulder apron (y = -0.45 m)
+		# out to ±4.4 m so zero terrain ever pokes through or z-fights along curves.
+		var left_offsets: Array[float] = [-(ROAD_HALF_W - 1.3), -(ROAD_HALF_W + 0.9), -6.2, -9.2, -13.5, -19.5, -28.0, -42.0, -64.0, -90.0]
+		var right_offsets: Array[float] = [ROAD_HALF_W - 1.3, ROAD_HALF_W + 0.9, 6.2, 9.5, 14.8, 23.0, 34.5, 50.0, 72.0]
 		for i in range(_waypoints.size() - 1):
 			var a: Vector3 = _wp_pos(_waypoints[i])
 			var b: Vector3 = _wp_pos(_waypoints[i + 1])
@@ -519,19 +518,18 @@ func _build_terrain_mesh() -> void:
 
 
 func _coastal_profile_dy(lat_offset: float, dist_m: float) -> float:
-	if absf(lat_offset) <= ROAD_HALF_W + 0.55:
-		return -0.32
+	if absf(lat_offset) <= ROAD_HALF_W + 0.92:
+		return -0.45
 	if lat_offset < 0.0:
-		# Sculpted inland cliff with alternating limestone ledges, grassy shelf, and crag modulation.
-		var inland: float = maxf(0.0, -lat_offset - (ROAD_HALF_W + 0.55))
-		var shelf: float = sin(inland * 0.28 + sin(dist_m * 0.014) * 0.8) * 1.65
-		var crag: float = (sin(dist_m * 0.025 + inland * 0.08) * 2.4 + cos(dist_m * 0.012 - inland * 0.05) * 3.1) * clampf(inland / 20.0, 0.0, 1.0)
-		var base_rise: float = pow(inland * 0.145, 1.22) * 3.9
-		return -0.24 + maxf(0.0, base_rise + shelf * clampf(inland / 6.0, 0.0, 1.0) + crag)
+		# Smooth organic inland hillside rising into Mediterranean limestone crags without periodic sin(inland) stripes.
+		var inland: float = maxf(0.0, -lat_offset - (ROAD_HALF_W + 0.92))
+		var broad_drift: float = (sin(dist_m * 0.017) * 2.1 + cos(dist_m * 0.0085 + inland * 0.032) * 2.8) * clampf(inland / 18.0, 0.0, 1.0)
+		var base_rise: float = pow(inland * 0.142, 1.21) * 3.85
+		return -0.34 + maxf(0.0, base_rise + broad_drift)
 	# Gentle coastal verge transitioning down into sandy beach & seabed.
-	var sea_out: float = maxf(0.0, lat_offset - (ROAD_HALF_W + 0.55))
-	var verge: float = sin(dist_m * 0.018) * 0.28 * clampf(sea_out / 12.0, 0.0, 1.0)
-	return -0.26 - sea_out * 0.19 - maxf(0.0, (sea_out - 22.0) * 0.13) + verge
+	var sea_out: float = maxf(0.0, lat_offset - (ROAD_HALF_W + 0.92))
+	var verge: float = sin(dist_m * 0.014) * 0.24 * clampf(sea_out / 14.0, 0.0, 1.0)
+	return -0.34 - sea_out * 0.18 - maxf(0.0, (sea_out - 24.0) * 0.13) + verge
 
 
 func _emit_terrain_quad(
@@ -562,11 +560,11 @@ func _build_road_ribbon() -> void:
 
 	var stripe_w: float = 0.16
 	var shoulder_w: float = 0.44
-	var asphalt := Color("#31353D")
+	var asphalt := Color("#383A40")
 	var edge := Color("#D8DFE7")
 	var dash := Color("#E5B454")
-	var gravel_top := Color("#8B806C")
-	var gravel_outer := Color("#6E6351")
+	var gravel_top := Color("#9A8E7A")
+	var gravel_outer := Color("#786D5B")
 
 	for i in range(_waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(_waypoints[i])
@@ -578,7 +576,7 @@ func _build_road_ribbon() -> void:
 		fwd = fwd.normalized()
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 		var lift := Vector3(0.0, 0.03, 0.0)
-		var road_w: float = ROAD_HALF_W + 0.12
+		var road_w: float = ROAD_HALF_W + 0.06
 		_emit_road_quad(st, a - right * road_w, a + right * road_w, b - right * road_w, b + right * road_w, 0.0, 1.0, asphalt)
 		_emit_road_quad(st, a - right * (ROAD_HALF_W - shoulder_w) + lift, a - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b - right * (ROAD_HALF_W - shoulder_w) + lift, b - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, 0.5, 0.5, edge)
 		_emit_road_quad(st, a + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, a + right * (ROAD_HALF_W - shoulder_w) + lift, b + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b + right * (ROAD_HALF_W - shoulder_w) + lift, 0.5, 0.5, edge)
@@ -586,19 +584,23 @@ func _build_road_ribbon() -> void:
 		if int(floor(dist_a / 12.0)) % 2 == 0:
 			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
 
-		# Solid beveled gravel/limestone shoulder aprons extending cleanly beneath the retaining
-		# walls and coastal guardrails to eliminate any sawtooth ocean/sky bleed along the road edge.
-		var in_off: float = ROAD_HALF_W + 0.02
-		var mid_off: float = ROAD_HALF_W + 1.05
-		var out_off: float = ROAD_HALF_W + 2.45
-		var y_in := Vector3(0.0, -0.015, 0.0)
-		var y_mid := Vector3(0.0, -0.06, 0.0)
-		var y_out := Vector3(0.0, -0.52, 0.0)
+		# Continuous shoulder apron starts tucked under the asphalt edge (-0.04m) and slopes
+		# past both walls/guardrails (-0.58m) so curved joints never expose sky or ocean.
+		var under_off: float = ROAD_HALF_W - 0.14
+		var edge_off: float = ROAD_HALF_W + 0.08
+		var mid_off: float = ROAD_HALF_W + 1.12
+		var out_off: float = ROAD_HALF_W + 2.65
+		var y_under := Vector3(0.0, -0.04, 0.0)
+		var y_edge := Vector3(0.0, -0.012, 0.0)
+		var y_mid := Vector3(0.0, -0.07, 0.0)
+		var y_out := Vector3(0.0, -0.58, 0.0)
 		# Left inland apron
-		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * in_off + y_in, b - right * mid_off + y_mid, b - right * in_off + y_in, gravel_top)
+		_emit_colored_quad(shoulder_st, a - right * edge_off + y_edge, a - right * under_off + y_under, b - right * edge_off + y_edge, b - right * under_off + y_under, gravel_top)
+		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * edge_off + y_edge, b - right * mid_off + y_mid, b - right * edge_off + y_edge, gravel_top)
 		_emit_colored_quad(shoulder_st, a - right * out_off + y_out, a - right * mid_off + y_mid, b - right * out_off + y_out, b - right * mid_off + y_mid, gravel_outer)
 		# Right coastal apron
-		_emit_colored_quad(shoulder_st, a + right * in_off + y_in, a + right * mid_off + y_mid, b + right * in_off + y_in, b + right * mid_off + y_mid, gravel_top)
+		_emit_colored_quad(shoulder_st, a + right * under_off + y_under, a + right * edge_off + y_edge, b + right * under_off + y_under, b + right * edge_off + y_edge, gravel_top)
+		_emit_colored_quad(shoulder_st, a + right * edge_off + y_edge, a + right * mid_off + y_mid, b + right * edge_off + y_edge, b + right * mid_off + y_mid, gravel_top)
 		_emit_colored_quad(shoulder_st, a + right * mid_off + y_mid, a + right * out_off + y_out, b + right * mid_off + y_mid, b + right * out_off + y_out, gravel_outer)
 
 	st.generate_normals()
@@ -615,6 +617,8 @@ func _build_road_ribbon() -> void:
 	shoulders.name = "RoadShoulders"
 	shoulders.mesh = shoulder_st.commit()
 	shoulders.material_override = _shoulder_mat
+	# Disable self-shadow casting on the flush curb apron so it never casts sawtooth edges on tarmac.
+	shoulders.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(shoulders)
 
 

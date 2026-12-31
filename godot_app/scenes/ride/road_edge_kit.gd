@@ -9,6 +9,7 @@ class_name RoadEdgeKit
 const ROAD_HALF_W: float = 3.5
 const BOLLARD_STRAIGHT_INTERVAL: float = 48.0
 const BOLLARD_CORNER_INTERVAL: float = 18.0
+const STONE_SHADER_PATH: String = "res://shaders/dry_stone_wall.gdshader"
 
 
 func build(waypoints: Array[Dictionary], total_length_m: float, sample_fn: Callable, terrain_fn: Callable) -> void:
@@ -131,13 +132,11 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 
 		dist_accum += seg_len
 
+	var stone_mat := ShaderMaterial.new()
+	stone_mat.shader = preload(STONE_SHADER_PATH)
+
 	if stone_quads > 0:
 		stone_st.generate_normals()
-		var stone_mat := StandardMaterial3D.new()
-		stone_mat.vertex_color_use_as_albedo = true
-		stone_mat.vertex_color_is_srgb = true
-		stone_mat.roughness = 0.91
-		stone_mat.cull_mode = BaseMaterial3D.CULL_BACK
 		var stone_mi := MeshInstance3D.new()
 		stone_mi.name = "DryStoneWalls"
 		stone_mi.mesh = stone_st.commit()
@@ -145,32 +144,21 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		add_child(stone_mi)
 
 		cap_st.generate_normals()
-		var cap_mat := StandardMaterial3D.new()
-		cap_mat.vertex_color_use_as_albedo = true
-		cap_mat.vertex_color_is_srgb = true
-		cap_mat.roughness = 0.80
-		cap_mat.cull_mode = BaseMaterial3D.CULL_BACK
 		var cap_mi := MeshInstance3D.new()
 		cap_mi.name = "WallCopingCaps"
 		cap_mi.mesh = cap_st.commit()
-		cap_mi.material_override = cap_mat
+		cap_mi.material_override = stone_mat
 		add_child(cap_mi)
 
 	if not pilaster_transforms.is_empty():
-		var pil_mat := StandardMaterial3D.new()
-		pil_mat.albedo_color = Color("#9B8F7C")
-		pil_mat.roughness = 0.88
 		var pil_box := BoxMesh.new()
 		pil_box.size = Vector3.ONE
-		add_child(_make_multimesh("WallButtressPilasters", pil_box, pil_mat, pilaster_transforms))
+		add_child(_make_multimesh("WallButtressPilasters", pil_box, stone_mat, pilaster_transforms))
 
 	if not pier_transforms.is_empty():
-		var pier_mat := StandardMaterial3D.new()
-		pier_mat.albedo_color = Color("#ABA08D")
-		pier_mat.roughness = 0.84
 		var pier_box := BoxMesh.new()
 		pier_box.size = Vector3.ONE
-		add_child(_make_multimesh("CoastalParapetPiers", pier_box, pier_mat, pier_transforms))
+		add_child(_make_multimesh("CoastalParapetPiers", pier_box, stone_mat, pier_transforms))
 
 	if not rail_transforms.is_empty():
 		var timber_mat := StandardMaterial3D.new()

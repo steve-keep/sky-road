@@ -2,11 +2,11 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // Stylized Mediterranean asphalt road shader (Task 4).
-// Decodes vertex COLOR from sRGB->linear, adds subtle tarmac tonal breakup and gutter edge AO.
-// Paired with confirmed +Y (CW) quad winding in ride_sector.gd so sunlight shades the tarmac cleanly.
+// Decodes vertex COLOR from sRGB->linear, adds subtle tarmac tonal breakup, and keeps
+// edge AO restrained so sky-tinted directional shadows never turn road shoulders blue.
 
 uniform float noise_scale : hint_range(0.05, 1.5) = 0.34;
-uniform float ao_strength : hint_range(0.0, 0.6) = 0.24;
+uniform float ao_strength : hint_range(0.0, 0.6) = 0.14;
 uniform float grain_strength : hint_range(0.0, 0.2) = 0.085;
 
 varying vec3 v_world_pos;
@@ -50,12 +50,12 @@ void fragment() {
 	float n_fine = tarmac_noise(v_world_pos.xz * (noise_scale * 4.6));
 	float grit = mix(n_broad, n_fine, 0.48) - 0.5;
 
-	// Edge AO darkening along both gutters (UV.x = 0 left edge, 1 right edge, 0.5 center markings).
+	// Subtle neutral edge AO darkening along both gutters without amplifying blue shadow cast.
 	float edge_dist = abs(v_edge_u - 0.5) * 2.0;
-	float gutter_ao = 1.0 - smoothstep(0.70, 1.0, edge_dist) * ao_strength;
+	float gutter_ao = 1.0 - smoothstep(0.76, 1.0, edge_dist) * ao_strength;
 
 	vec3 col = lin * (1.0 + grit * grain_strength) * gutter_ao;
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
-	ROUGHNESS = clamp(0.86 - n_broad * 0.07, 0.76, 0.95);
-	SPECULAR = 0.12;
+	ROUGHNESS = clamp(0.88 - n_broad * 0.06, 0.78, 0.96);
+	SPECULAR = 0.09;
 }
