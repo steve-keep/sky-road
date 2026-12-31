@@ -85,7 +85,7 @@ func begin_transition(route: Dictionary, trainer_state: Dictionary) -> void:
 	visible = true
 
 	var tween := create_tween()
-	tween.tween_property(_progress_bar, "value", 100.0, 0.75)
+	tween.tween_property(_progress_bar, "value", 100.0, 0.18)
 	tween.finished.connect(func() -> void:
 		loading_complete.emit(_active_route, _active_trainer)
 	)

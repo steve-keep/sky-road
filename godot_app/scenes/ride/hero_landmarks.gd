@@ -79,11 +79,11 @@ func _place_by_distance(dist_m: float, offset_m: float, kind: String, sample_fn:
 func _build_windmill() -> Node3D:
 	var root := Node3D.new()
 	root.name = "MallorcaWindmill"
-	var stone := _mat(Color("#E3DAC8"), 0.84)
-	var trim := _mat(Color("#C9BDA7"), 0.88)
-	var roof := _mat(Color("#C86A4B"), 0.68)
-	var wood := _mat(Color("#6F4E35"), 0.82)
-	var sail_mat := _mat(Color("#FAF5EA"), 0.72)
+	var stone := _mat(Color("#C9BFA9"), 0.88)
+	var trim := _mat(Color("#A89D88"), 0.90)
+	var roof := _mat(Color("#B4553B"), 0.74)
+	var wood := _mat(Color("#5C402B"), 0.86)
+	var sail_mat := _mat(Color("#DDD6C8"), 0.78)
 
 	# Chunky tapered limestone tower + stone plinth.
 	_add_cyl(root, Vector3(0.0, 1.2, 0.0), 4.6, 5.2, 2.4, trim)
@@ -115,9 +115,9 @@ func _build_windmill() -> Node3D:
 func _build_hillside_villa() -> Node3D:
 	var root := Node3D.new()
 	root.name = "HillsideVilla"
-	var stucco := _mat(Color("#ECE2CF"), 0.82)
-	var roof := _mat(Color("#C86A4B"), 0.70)
-	var dark := _mat(Color("#4A3E36"), 0.75)
+	var stucco := _mat(Color("#CFC4B0"), 0.86)
+	var roof := _mat(Color("#B4553B"), 0.74)
+	var dark := _mat(Color("#3C322B"), 0.80)
 
 	# Main limestone house block + side watchtower.
 	_add_box(root, Vector3(0.0, 3.4, 0.0), Vector3(11.0, 6.8, 7.2), stucco)
@@ -135,9 +135,9 @@ func _build_hillside_villa() -> Node3D:
 func _build_coastal_village() -> Node3D:
 	var root := Node3D.new()
 	root.name = "CoastalVillageSilhouette"
-	var stucco_a := _mat(Color("#F0E6D4"), 0.84)
-	var stucco_b := _mat(Color("#E3D2BC"), 0.84)
-	var roof := _mat(Color("#C86A4B"), 0.72)
+	var stucco_a := _mat(Color("#D4C9B6"), 0.86)
+	var stucco_b := _mat(Color("#C0B099"), 0.88)
+	var roof := _mat(Color("#B4553B"), 0.76)
 
 	# Cluster of sunlit Mediterranean houses + church bell tower on headland.
 	var houses: Array[Vector4] = [

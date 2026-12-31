@@ -2,18 +2,19 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Stylized Mediterranean triplanar coastal terrain shader (ADR-001, ADR-003).
-// Driven automatically by world-space normal (slope) and elevation (y relative to sea level).
+// Mid-value palette-clamped albedos prevent clipping under direct coastal sunlight
+// while keeping crisp limestone cliff strata, grass ledges, and warm coastal sand.
 
-uniform vec4 sand_color : source_color = vec4(0.894, 0.808, 0.627, 1.0);
-uniform vec4 grass_color : source_color = vec4(0.557, 0.651, 0.376, 1.0);
-uniform vec4 dry_grass_color : source_color = vec4(0.753, 0.694, 0.455, 1.0);
-uniform vec4 cliff_light_color : source_color = vec4(0.871, 0.835, 0.761, 1.0);
-uniform vec4 cliff_dark_color : source_color = vec4(0.698, 0.659, 0.580, 1.0);
+uniform vec4 sand_color : source_color = vec4(0.73, 0.62, 0.44, 1.0);
+uniform vec4 grass_color : source_color = vec4(0.30, 0.43, 0.20, 1.0);
+uniform vec4 dry_grass_color : source_color = vec4(0.52, 0.46, 0.26, 1.0);
+uniform vec4 cliff_light_color : source_color = vec4(0.66, 0.60, 0.51, 1.0);
+uniform vec4 cliff_dark_color : source_color = vec4(0.40, 0.35, 0.30, 1.0);
 uniform float sea_level_y : hint_range(-10.0, 10.0) = 0.0;
-uniform float sand_max_height : hint_range(0.5, 25.0) = 5.5;
-uniform float cliff_slope_start : hint_range(0.1, 0.9) = 0.34;
-uniform float cliff_slope_end : hint_range(0.2, 0.98) = 0.62;
-uniform float macro_scale : hint_range(0.005, 0.15) = 0.032;
+uniform float sand_max_height : hint_range(0.5, 25.0) = 4.8;
+uniform float cliff_slope_start : hint_range(0.05, 0.9) = 0.24;
+uniform float cliff_slope_end : hint_range(0.15, 0.98) = 0.52;
+uniform float macro_scale : hint_range(0.005, 0.15) = 0.042;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -37,19 +38,17 @@ float value_noise(vec2 p) {
 }
 
 float triplanar_band_noise(vec3 wp, vec3 wn, float scale) {
-	vec3 bw = abs(wn);
-	bw = pow(bw, vec3(3.0));
+	vec3 bw = pow(abs(wn), vec3(3.0));
 	bw /= max(bw.x + bw.y + bw.z, 0.0001);
-	float nx = value_noise(vec2(wp.z * scale, wp.y * scale * 2.2));
-	float ny = value_noise(wp.xz * scale);
-	float nz = value_noise(vec2(wp.x * scale, wp.y * scale * 2.2));
+	float nx = value_noise(vec2(wp.z * scale, wp.y * scale * 2.4));
+	float ny = value_noise(vec2(wp.xz * scale));
+	float nz = value_noise(vec2(wp.x * scale, wp.y * scale * 2.4));
 	return nx * bw.x + ny * bw.y + nz * bw.z;
 }
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	// Vertex color R carries an optional road-shoulder blend mask (0 = free terrain, 1 = near shoulder).
 	v_shoulder_mask = COLOR.r;
 }
 
@@ -60,28 +59,34 @@ void fragment() {
 	float h = v_world_pos.y - sea_level_y;
 
 	float macro = triplanar_band_noise(v_world_pos, n, macro_scale);
-	float strata = sin(v_world_pos.y * 0.65 + macro * 2.8) * 0.5 + 0.5;
-	// Softly stepped stylized tonal bands for limestone rock (no noisy micro-relief).
-	float rock_step = smoothstep(0.32, 0.68, mix(strata, macro, 0.45));
-	vec3 rock_col = mix(cliff_dark_color.rgb, cliff_light_color.rgb, rock_step);
+	float detail = triplanar_band_noise(v_world_pos, n, macro_scale * 3.1);
 
-	// Broad sunlit grass breakup between fresh sage grass and warm dry straw.
-	float grass_mix = smoothstep(0.36, 0.72, macro + h * 0.004);
+	// Distinct stepped limestone strata + crevice darkening on steep cliff walls.
+	float strata_wave = sin(v_world_pos.y * 0.78 + macro * 3.4) * 0.5 + 0.5;
+	float strata_fine = sin(v_world_pos.y * 2.1 + detail * 2.0) * 0.5 + 0.5;
+	float rock_band = smoothstep(0.28, 0.72, mix(strata_wave, macro, 0.35));
+	vec3 rock_col = mix(cliff_dark_color.rgb, cliff_light_color.rgb, rock_band);
+	rock_col *= mix(0.84, 1.04, strata_fine);
+
+	// Rich Mediterranean grass & warm dry straw patches on gentle slopes.
+	float grass_mix = smoothstep(0.32, 0.74, macro * 0.75 + detail * 0.25);
 	vec3 flat_col = mix(grass_color.rgb, dry_grass_color.rgb, grass_mix);
 
-	// Coastal sand near sea level fading smoothly into coastal grass.
-	float sand_mask = 1.0 - smoothstep(sand_max_height * 0.35, sand_max_height + macro * 2.4, h);
+	// Warm coastal sand near sea level.
+	float sand_mask = 1.0 - smoothstep(sand_max_height * 0.30, sand_max_height + macro * 2.0, h);
 	flat_col = mix(flat_col, sand_color.rgb, sand_mask);
 
-	// Blend flat ground into steep Mallorca limestone cliffs.
-	float cliff_mask = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.08);
+	// Slope-driven transition into limestone cliff faces.
+	float cliff_mask = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.12);
 	vec3 albedo = mix(flat_col, rock_col, cliff_mask);
 
-	// Blend road shoulder edges into warm limestone gravel to avoid harsh floating seams.
-	vec3 gravel_col = mix(dry_grass_color.rgb, cliff_light_color.rgb, 0.55);
-	albedo = mix(albedo, gravel_col, clamp(v_shoulder_mask * 0.65, 0.0, 0.65));
+	// Subtle limestone gravel blend + AO darkening right next to road shoulders/walls.
+	vec3 gravel_col = mix(dry_grass_color.rgb, cliff_dark_color.rgb, 0.55);
+	float shoulder_t = clamp(v_shoulder_mask, 0.0, 1.0);
+	albedo = mix(albedo, gravel_col, shoulder_t * 0.70);
+	albedo *= mix(1.0, 0.80, shoulder_t);
 
 	ALBEDO = albedo;
-	ROUGHNESS = mix(0.86, 0.78, cliff_mask);
-	SPECULAR = 0.22;
+	ROUGHNESS = mix(0.92, 0.84, cliff_mask);
+	SPECULAR = 0.12;
 }

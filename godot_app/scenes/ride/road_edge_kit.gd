@@ -27,9 +27,9 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 	var post_transforms: Array[Transform3D] = []
 	var stone_quads: int = 0
 
-	var wall_base := Color("#C9BEA7")
-	var wall_shadow := Color("#AEA38D")
-	var cap_col := Color("#E5DDD0")
+	var wall_base := Color("#9E9482")
+	var wall_shadow := Color("#786F60")
+	var cap_col := Color("#BFB5A3")
 
 	for i in range(waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(waypoints[i])
@@ -50,33 +50,34 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		var right_is_dropoff: bool = (right_h < mid.y - 0.25) or (right_h < -9000.0)
 
 		# Left side: chunky dry-stone retaining wall with beveled limestone coping cap.
-		var w_off: float = ROAD_HALF_W + 0.72
-		var w_thick: float = 0.68
-		var w_h: float = 1.15 if left_is_inland else 0.72
-		var la0: Vector3 = a - right * w_off + Vector3(0.0, -0.35, 0.0)
-		var lb0: Vector3 = b - right * w_off + Vector3(0.0, -0.35, 0.0)
+		var w_off: float = ROAD_HALF_W + 0.42
+		var w_thick: float = 0.78
+		var w_h: float = 1.18 if left_is_inland else 0.72
+		var la0: Vector3 = a - right * w_off + Vector3(0.0, -0.55, 0.0)
+		var lb0: Vector3 = b - right * w_off + Vector3(0.0, -0.55, 0.0)
 		_emit_wall_segment(stone_st, cap_st, la0, lb0, -right, w_thick, w_h, wall_base, wall_shadow, cap_col)
 		stone_quads += 1
 
 		# Right side: low coastal stone parapet alternating with timber guardrail spans.
 		if right_is_dropoff:
-			var ra0: Vector3 = a + right * (ROAD_HALF_W + 0.65) + Vector3(0.0, -0.25, 0.0)
-			var rb0: Vector3 = b + right * (ROAD_HALF_W + 0.65) + Vector3(0.0, -0.25, 0.0)
+			var ra0: Vector3 = a + right * (ROAD_HALF_W + 0.36) + Vector3(0.0, -0.50, 0.0)
+			var rb0: Vector3 = b + right * (ROAD_HALF_W + 0.36) + Vector3(0.0, -0.50, 0.0)
 			if i % 3 == 0:
-				_emit_wall_segment(stone_st, cap_st, ra0, rb0, right, 0.52, 0.66, wall_base, wall_shadow, cap_col)
+				_emit_wall_segment(stone_st, cap_st, ra0, rb0, right, 0.58, 0.70, wall_base, wall_shadow, cap_col)
 				stone_quads += 1
 			else:
 				var rail_basis := Basis(right, Vector3.UP, -fwd)
-				var rail_pos: Vector3 = mid + right * (ROAD_HALF_W + 0.78) + Vector3(0.0, 0.62, 0.0)
-				var scaled_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.14, 0.16, seg_len + 0.15))
+				var rail_pos: Vector3 = mid + right * (ROAD_HALF_W + 0.52) + Vector3(0.0, 0.62, 0.0)
+				var scaled_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.14, 0.16, seg_len + 0.18))
 				rail_transforms.append(Transform3D(scaled_basis, rail_pos))
-				post_transforms.append(Transform3D(rail_basis, a + right * (ROAD_HALF_W + 0.78) + Vector3(0.0, 0.42, 0.0)))
+				post_transforms.append(Transform3D(rail_basis, a + right * (ROAD_HALF_W + 0.52) + Vector3(0.0, 0.38, 0.0)))
 
 	if stone_quads > 0:
 		stone_st.generate_normals()
 		var stone_mat := StandardMaterial3D.new()
 		stone_mat.vertex_color_use_as_albedo = true
-		stone_mat.roughness = 0.88
+		stone_mat.vertex_color_is_srgb = true
+		stone_mat.roughness = 0.90
 		stone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var stone_mi := MeshInstance3D.new()
 		stone_mi.name = "DryStoneWalls"
@@ -87,7 +88,8 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		cap_st.generate_normals()
 		var cap_mat := StandardMaterial3D.new()
 		cap_mat.vertex_color_use_as_albedo = true
-		cap_mat.roughness = 0.74
+		cap_mat.vertex_color_is_srgb = true
+		cap_mat.roughness = 0.80
 		cap_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var cap_mi := MeshInstance3D.new()
 		cap_mi.name = "WallCopingCaps"
@@ -97,18 +99,18 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 
 	if not rail_transforms.is_empty():
 		var timber_mat := StandardMaterial3D.new()
-		timber_mat.albedo_color = Color("#8D6542")
-		timber_mat.roughness = 0.82
+		timber_mat.albedo_color = Color("#6C4A2F")
+		timber_mat.roughness = 0.86
 		var rail_box := BoxMesh.new()
 		rail_box.size = Vector3.ONE
 		add_child(_make_multimesh("TimberGuardrailBeams", rail_box, timber_mat, rail_transforms))
 
 	if not post_transforms.is_empty():
 		var post_mat := StandardMaterial3D.new()
-		post_mat.albedo_color = Color("#6E4D32")
-		post_mat.roughness = 0.86
+		post_mat.albedo_color = Color("#4E3521")
+		post_mat.roughness = 0.90
 		var post_box := BoxMesh.new()
-		post_box.size = Vector3(0.18, 0.92, 0.18)
+		post_box.size = Vector3(0.18, 0.96, 0.18)
 		add_child(_make_multimesh("TimberGuardrailPosts", post_box, post_mat, post_transforms))
 
 

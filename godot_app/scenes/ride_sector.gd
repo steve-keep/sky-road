@@ -2,7 +2,8 @@ extends Node3D
 
 # Stylized Mediterranean Mallorca Ride Sector orchestrator (Sprint 3 + Visual Polish Epics 1–4).
 # Connects shared look-dev preset, triplanar coastal terrain, animated ocean, modular road-edge
-# kit, GPU-instanced foliage scatter, hero landmarks, stylized cyclist rig, and glassmorphic HUD.
+# kit, GPU-instanced foliage scatter, hero landmarks, stylized cyclist rig, glassmorphic HUD,
+# and a real staged loading screen that holds frame 0 until assets & shaders are ready.
 
 const ROAD_WIDTH_M: float = 7.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
@@ -16,6 +17,7 @@ const MAX_FOV_DEG: float = 69.0
 const ENV_PRESET_PATH: String = "res://lookdev/mediterranean_coast_env.tres"
 const TERRAIN_SHADER_PATH: String = "res://shaders/coastal_terrain.gdshader"
 const OCEAN_SHADER_PATH: String = "res://shaders/mediterranean_ocean.gdshader"
+const ROAD_SHADER_PATH: String = "res://shaders/stylized_road.gdshader"
 
 var _core: Object = null
 var _route: Dictionary = {}
@@ -31,9 +33,11 @@ var _terrain_grid: Dictionary = {}
 var _distance_m: float = 0.0
 var _speed_kmh: float = DEFAULT_SPEED_KMH
 var _finished: bool = false
+var _scene_ready: bool = false
 
 var _cyclist: StylizedCyclist
 var _ocean_mesh: MeshInstance3D
+var _ocean_mat: ShaderMaterial
 var _camera: Camera3D
 var _hud: RideHud
 var _cam_initialized: bool = false
@@ -42,16 +46,31 @@ var _cam_smooth_look: Vector3 = Vector3.ZERO
 var _cam_pitch_smooth: float = 0.0
 var _cam_lat_smooth: float = 0.0
 
+var _loading_layer: CanvasLayer
+var _loading_root: Control
+var _loading_bar: ProgressBar
+var _loading_status: Label
+
 
 func _ready() -> void:
-	RenderingServer.set_default_clear_color(Color("#2C7ED6"))
+	RenderingServer.set_default_clear_color(Color("#13202E"))
 	_route = ProjectSettings.get_meta("solride_active_route", {})
 	_route_id = str(_route.get("id", "coastal_intro"))
 	_is_demo = bool(ProjectSettings.get_meta("solride_active_is_demo", true))
 	_trainer_label = str(ProjectSettings.get_meta("solride_active_trainer_label", "DEMO"))
-	var profile_val: Variant = _route.get("elevation_profile", [])
-	var profile_pts: int = (profile_val as Array).size() if profile_val is Array else 0
-	_safe_log("INFO", "RIDE", "RideSector._ready route=" + _route_id + " demo=" + str(_is_demo) + " profile_pts=" + str(profile_pts))
+
+	# Draw loading screen immediately on frame 0 so the user never sees a blank grey flash.
+	_show_loading_screen()
+	_call_deferred_load()
+
+
+func _call_deferred_load() -> void:
+	call_deferred("_run_staged_load")
+
+
+func _run_staged_load() -> void:
+	await get_tree().process_frame
+	_set_loading_progress(12.0, "Loading route spline & terrain...")
 
 	if ClassDB.class_exists(&"SolRideCore"):
 		_core = ClassDB.instantiate(&"SolRideCore")
@@ -62,19 +81,134 @@ func _ready() -> void:
 
 	_load_sector_data()
 	_safe_log("INFO", "RIDE", "Sector loaded: real=" + str(_is_real_sector) + " waypoints=" + str(_waypoints.size()) + " len_m=" + ("%.1f" % _total_length_m))
+	await get_tree().process_frame
 
-	_build_hud()
+	_set_loading_progress(28.0, "Preparing Mediterranean sky & sea...")
 	_setup_environment()
 	_build_ocean_plane()
+	await get_tree().process_frame
+
+	_set_loading_progress(48.0, "Sculpting limestone cliffs & coastline...")
 	_build_terrain_mesh()
+	await get_tree().process_frame
+
+	_set_loading_progress(66.0, "Laying asphalt & dry-stone walls...")
 	_build_road_ribbon()
 	_build_road_edge_kit()
+	await get_tree().process_frame
+
+	_set_loading_progress(82.0, "Planting olive groves & landmarks...")
 	_build_foliage_scatter()
 	_build_hero_landmarks()
+	await get_tree().process_frame
+
+	_set_loading_progress(94.0, "Warming up cyclist & HUD...")
 	_build_cyclist()
 	_build_chase_camera()
+	_build_hud()
 	_update_rider_and_camera(0.0, true)
+
+	# Allow 2 frames for Vulkan Forward Mobile shader compilation behind the loading overlay.
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	_set_loading_progress(100.0, "Ready to ride!")
+	RenderingServer.set_default_clear_color(Color("#1E65C4"))
+	_scene_ready = true
+	_fade_out_loading_screen()
 	_safe_log("INFO", "RIDE", "RideSector stylized coastal scene ready")
+
+
+func _show_loading_screen() -> void:
+	_loading_layer = CanvasLayer.new()
+	_loading_layer.layer = 20
+	add_child(_loading_layer)
+
+	_loading_root = Control.new()
+	_loading_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_loading_root.theme = preload("res://themes/solride_tv_10ft.tres")
+	_loading_layer.add_child(_loading_root)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color("#0F1A26")
+	_loading_root.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_root.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(560, 0)
+	card.add_theme_stylebox_override(
+		"panel",
+		DesignTokens.make_stylebox(Color("#13202EE8"), Color("#FFFFFF38"), 1, DesignTokens.RADIUS_LG, 40, 34)
+	)
+	center.add_child(card)
+
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 16)
+	card.add_child(col)
+
+	var badge := Label.new()
+	badge.text = "DEMO MODE" if _is_demo else _trainer_label
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.add_theme_font_size_override("font_size", 14)
+	badge.add_theme_color_override("font_color", DesignTokens.BRAND_MINT if not _is_demo else DesignTokens.STATUS_DEMO)
+	col.add_child(badge)
+
+	var title := Label.new()
+	title.text = str(_route.get("name", "Coastal Intro Loop"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	col.add_child(title)
+
+	_loading_bar = ProgressBar.new()
+	_loading_bar.custom_minimum_size = Vector2(460, 14)
+	_loading_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_loading_bar.show_percentage = false
+	_loading_bar.min_value = 0.0
+	_loading_bar.max_value = 100.0
+	_loading_bar.value = 4.0
+	_loading_bar.add_theme_stylebox_override(
+		"background",
+		DesignTokens.make_stylebox(Color("#1F2F40"), Color("#FFFFFF22"), 0, DesignTokens.RADIUS_PILL, 0, 0)
+	)
+	_loading_bar.add_theme_stylebox_override(
+		"fill",
+		DesignTokens.make_stylebox(DesignTokens.BRAND_MINT, DesignTokens.BRAND_MINT, 0, DesignTokens.RADIUS_PILL, 0, 0)
+	)
+	col.add_child(_loading_bar)
+
+	_loading_status = Label.new()
+	_loading_status.text = "Preparing ride..."
+	_loading_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_status.add_theme_font_size_override("font_size", 15)
+	_loading_status.add_theme_color_override("font_color", DesignTokens.TEXT_MUTED)
+	col.add_child(_loading_status)
+
+
+func _set_loading_progress(pct: float, msg: String) -> void:
+	if _loading_bar != null:
+		_loading_bar.value = pct
+	if _loading_status != null:
+		_loading_status.text = msg
+
+
+func _fade_out_loading_screen() -> void:
+	if _loading_root == null:
+		return
+	var tween := create_tween()
+	tween.tween_property(_loading_root, "modulate:a", 0.0, 0.32)
+	tween.finished.connect(func() -> void:
+		if _loading_layer != null:
+			_loading_layer.queue_free()
+			_loading_layer = null
+			_loading_root = null
+	)
 
 
 func _load_sector_data() -> void:
@@ -191,36 +325,55 @@ func _parse_srht_binary(path: String) -> Dictionary:
 
 
 func _setup_environment() -> void:
+	var env: Environment = preload(ENV_PRESET_PATH)
 	var world_env := WorldEnvironment.new()
-	world_env.environment = preload(ENV_PRESET_PATH)
+	world_env.environment = env
 	add_child(world_env)
 
-	# Low-angle warm coastal sun casting cool sky-tinted soft shadows (PSSM 2-splits for mobile).
+	# Calibrated warm coastal key light casting cool sky-tinted soft shadows without clipping limestone.
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-28.0, 48.0, 0.0)
-	sun.light_color = Color("#FFF2D8")
-	sun.light_energy = 1.32
+	sun.rotation_degrees = Vector3(-30.0, 52.0, 0.0)
+	sun.light_color = Color("#FFEBD0")
+	sun.light_energy = 0.92
+	sun.light_indirect_energy = 0.50
 	sun.shadow_enabled = true
-	sun.shadow_blur = 1.6
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.4
+	sun.shadow_blur = 1.4
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 160.0
 	sun.directional_shadow_fade_start = 0.82
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 
+	_safe_log(
+		"INFO",
+		"LOOKDEV",
+		"Env: tonemap=" + str(env.tonemap_mode)
+		+ " exp=" + ("%.2f" % env.tonemap_exposure)
+		+ " glow=" + str(env.glow_enabled)
+		+ " bloom=" + ("%.2f" % env.glow_bloom)
+		+ " hdr_thr=" + ("%.2f" % env.glow_hdr_threshold)
+		+ " fog_mode=" + str(env.fog_mode)
+		+ " fog_begin=" + ("%.0f" % env.fog_depth_begin)
+		+ " fog_end=" + ("%.0f" % env.fog_depth_end)
+		+ " vol_fog=" + str(env.volumetric_fog_enabled)
+		+ " sun_e=" + ("%.2f" % sun.light_energy)
+	)
+
 
 func _build_ocean_plane() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(2200.0, 2200.0)
+	plane.size = Vector2(2400.0, 2400.0)
 	plane.subdivide_width = 48
 	plane.subdivide_depth = 48
-	var ocean_mat := ShaderMaterial.new()
-	ocean_mat.shader = preload(OCEAN_SHADER_PATH)
+	_ocean_mat = ShaderMaterial.new()
+	_ocean_mat.shader = preload(OCEAN_SHADER_PATH)
 	_ocean_mesh = MeshInstance3D.new()
 	_ocean_mesh.name = "MediterraneanOcean"
 	_ocean_mesh.mesh = plane
-	_ocean_mesh.material_override = ocean_mat
-	_ocean_mesh.position = Vector3(450.0, 0.0, -350.0)
+	_ocean_mesh.material_override = _ocean_mat
+	_ocean_mesh.position = Vector3(520.0, 0.0, -350.0)
 	_ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ocean_mesh)
 
@@ -246,10 +399,10 @@ func _build_terrain_mesh() -> void:
 				_emit_terrain_quad(st, p00, p10, p01, p11, 0.0, 0.0)
 				quads += 1
 	else:
-		# Asymmetrical coastal cross-section: limestone cliff rises inland (left),
-		# gentle coastal meadow slopes smoothly into the turquoise ocean (right).
-		var left_offsets: Array[float] = [-(ROAD_HALF_W + 0.4), -10.5, -24.0, -48.0, -95.0]
-		var right_offsets: Array[float] = [ROAD_HALF_W + 0.4, 10.5, 22.0, 38.0, 62.0]
+		# Tuck terrain inward past ±ROAD_HALF_W (±2.9 m) underneath the road ribbon to eliminate
+		# the jagged blue gap that previously peeked along both road shoulders.
+		var left_offsets: Array[float] = [-(ROAD_HALF_W - 0.6), -4.4, -10.5, -22.0, -40.0, -76.0]
+		var right_offsets: Array[float] = [ROAD_HALF_W - 0.6, 4.4, 10.5, 22.0, 40.0, 68.0]
 		for i in range(_waypoints.size() - 1):
 			var a: Vector3 = _wp_pos(_waypoints[i])
 			var b: Vector3 = _wp_pos(_waypoints[i + 1])
@@ -265,30 +418,32 @@ func _build_terrain_mesh() -> void:
 			for s_idx in range(left_offsets.size() - 1):
 				var lo0: float = left_offsets[s_idx]
 				var lo1: float = left_offsets[s_idx + 1]
-				var mask_in: float = 1.0 if s_idx == 0 else 0.0
+				var m0: float = 1.0 if s_idx == 0 else 0.0
+				var m1: float = 0.65 if s_idx == 0 else 0.0
 				_emit_terrain_quad(
 					st,
 					a + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, da), 0.0),
 					a + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, da), 0.0),
 					b + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, db), 0.0),
 					b + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, db), 0.0),
-					0.0,
-					mask_in
+					m1,
+					m0
 				)
 				quads += 1
 
 			for s_idx in range(right_offsets.size() - 1):
 				var ro0: float = right_offsets[s_idx]
 				var ro1: float = right_offsets[s_idx + 1]
-				var mask_in: float = 1.0 if s_idx == 0 else 0.0
+				var m0: float = 1.0 if s_idx == 0 else 0.0
+				var m1: float = 0.65 if s_idx == 0 else 0.0
 				_emit_terrain_quad(
 					st,
 					a + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, da), 0.0),
 					a + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, da), 0.0),
 					b + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, db), 0.0),
 					b + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, db), 0.0),
-					mask_in,
-					0.0
+					m0,
+					m1
 				)
 				quads += 1
 
@@ -305,12 +460,16 @@ func _build_terrain_mesh() -> void:
 
 
 func _coastal_profile_dy(lat_offset: float, dist_m: float) -> float:
+	if absf(lat_offset) <= ROAD_HALF_W + 0.1:
+		return -0.14
 	if lat_offset < 0.0:
+		# Sculpted inland cliff with grassy shelf + undulating limestone crags for strong light/shadow read.
 		var inland: float = maxf(0.0, -lat_offset - ROAD_HALF_W)
-		var wave: float = sin(dist_m * 0.017) * 2.2 + cos(dist_m * 0.008) * 1.6
-		return -0.18 + pow(inland * 0.14, 1.38) * 4.4 + maxf(0.0, wave * (inland / 36.0))
+		var terrace: float = sin(inland * 0.24) * 1.4
+		var ridge: float = (sin(dist_m * 0.022) * 2.8 + cos(dist_m * 0.011 + inland * 0.06) * 2.4) * clampf(inland / 26.0, 0.0, 1.0)
+		return -0.12 + pow(inland * 0.135, 1.24) * 3.8 + terrace + ridge
 	var sea_out: float = maxf(0.0, lat_offset - ROAD_HALF_W)
-	return -0.18 - sea_out * 0.24 - maxf(0.0, (sea_out - 28.0) * 0.12)
+	return -0.12 - sea_out * 0.22 - maxf(0.0, (sea_out - 24.0) * 0.10)
 
 
 func _emit_terrain_quad(
@@ -325,8 +484,7 @@ func _emit_terrain_quad(
 	var verts: Array[Vector3] = [p00, p10, p11, p00, p11, p01]
 	var masks: Array[float] = [mask_left, mask_right, mask_right, mask_left, mask_right, mask_left]
 	for idx in range(verts.size()):
-		var m: float = masks[idx]
-		st.set_color(Color(m, 0.0, 0.0, 1.0))
+		st.set_color(Color(masks[idx], 0.0, 0.0, 1.0))
 		st.add_vertex(verts[idx])
 
 
@@ -337,9 +495,9 @@ func _build_road_ribbon() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stripe_w: float = 0.16
 	var shoulder_w: float = 0.44
-	var asphalt := Color("#464E59")
-	var edge := Color("#ECF1F6")
-	var dash := Color("#F6CE70")
+	var asphalt := Color("#2C323B")
+	var edge := Color("#DCE3EB")
+	var dash := Color("#EAB854")
 
 	for i in range(_waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(_waypoints[i])
@@ -350,24 +508,44 @@ func _build_road_ribbon() -> void:
 			continue
 		fwd = fwd.normalized()
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
-		var lift := Vector3(0.0, 0.025, 0.0)
-		_emit_quad(st, a - right * ROAD_HALF_W, a + right * ROAD_HALF_W, b - right * ROAD_HALF_W, b + right * ROAD_HALF_W, asphalt)
-		_emit_quad(st, a - right * (ROAD_HALF_W - shoulder_w) + lift, a - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b - right * (ROAD_HALF_W - shoulder_w) + lift, b - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, edge)
-		_emit_quad(st, a + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, a + right * (ROAD_HALF_W - shoulder_w) + lift, b + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b + right * (ROAD_HALF_W - shoulder_w) + lift, edge)
+		var lift := Vector3(0.0, 0.03, 0.0)
+		var road_w: float = ROAD_HALF_W + 0.35
+		_emit_road_quad(st, a - right * road_w, a + right * road_w, b - right * road_w, b + right * road_w, 0.0, 1.0, asphalt)
+		_emit_road_quad(st, a - right * (ROAD_HALF_W - shoulder_w) + lift, a - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b - right * (ROAD_HALF_W - shoulder_w) + lift, b - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, 0.5, 0.5, edge)
+		_emit_road_quad(st, a + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, a + right * (ROAD_HALF_W - shoulder_w) + lift, b + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b + right * (ROAD_HALF_W - shoulder_w) + lift, 0.5, 0.5, edge)
 		var dist_a: float = float(_waypoints[i].get("distance_m", 0.0))
 		if int(floor(dist_a / 12.0)) % 2 == 0:
-			_emit_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, dash)
+			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
 
 	st.generate_normals()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.78
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = preload(ROAD_SHADER_PATH)
 	var road := MeshInstance3D.new()
 	road.name = "RoadRibbon"
 	road.mesh = st.commit()
 	road.material_override = mat
 	add_child(road)
+
+
+func _emit_road_quad(
+	st: SurfaceTool,
+	a0: Vector3,
+	a1: Vector3,
+	b0: Vector3,
+	b1: Vector3,
+	u0: float,
+	u1: float,
+	col: Color
+) -> void:
+	var verts: Array[Vector3] = [a0, b1, a1, a0, b0, b1]
+	var uvs: Array[Vector2] = [
+		Vector2(u0, 0.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
+		Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0),
+	]
+	for idx in range(verts.size()):
+		st.set_color(col)
+		st.set_uv(uvs[idx])
+		st.add_vertex(verts[idx])
 
 
 func _build_road_edge_kit() -> void:
@@ -424,7 +602,7 @@ func _build_hud() -> void:
 
 
 func _process(delta: float) -> void:
-	if _finished:
+	if not _scene_ready or _finished:
 		return
 	var speed_mps: float = _speed_kmh / 3.6
 	_distance_m = minf(_distance_m + speed_mps * delta, _total_length_m)
@@ -443,7 +621,6 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	fwd = fwd.normalized()
 	var grade: float = float(s["grade_pct"])
 
-	# Estimate local spline curvature for bike lean & camera lateral damping (US-2.2).
 	var ahead_s: Dictionary = _sample_pose(minf(_distance_m + 14.0, _total_length_m))
 	var fwd_ahead := Vector3(float(ahead_s["forward_x"]), 0.0, float(ahead_s["forward_z"]))
 	var flat_fwd := Vector3(fwd.x, 0.0, fwd.z)
@@ -468,11 +645,11 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	}
 	_cyclist.apply_telemetry(snapshot, delta)
 
-	# Keep ocean centered around the coastal side of the rider so horizon never clips.
 	if _ocean_mesh != null:
-		_ocean_mesh.position = Vector3(pos.x + 520.0, 0.0, pos.z - 220.0)
+		_ocean_mesh.position = Vector3(pos.x + 560.0, 0.0, pos.z - 220.0)
+	if _ocean_mat != null:
+		_ocean_mat.set_shader_parameter("coast_x_ref", pos.x + 26.0)
 
-	# Speed-based FOV scaling + lateral damping for juicy chase framing.
 	var alpha: float = 1.0 if (snap or not _cam_initialized) else clampf(delta * 4.8, 0.0, 1.0)
 	var right: Vector3 = flat_dir.cross(Vector3.UP).normalized()
 	var desired_lat: float = clampf(-curvature * 8.5, -1.6, 1.6)
@@ -542,7 +719,6 @@ func _sample_terrain_height(x: float, z: float) -> float:
 		var col: int = clampi(int(round((x - ox) / cell)), 0, w - 1)
 		var row: int = clampi(int(round((z - oz) / cell)), 0, h - 1)
 		return heights[row * w + col]
-	# Analytical coastal terrain height matching _build_terrain_mesh fallback so props sit flush.
 	if _waypoints.size() < 2:
 		return -9999.0
 	var best_sq: float = INF
@@ -572,13 +748,6 @@ func _sample_terrain_height(x: float, z: float) -> float:
 	return best_y + _coastal_profile_dy(best_lat, best_dist)
 
 
-func _emit_quad(st: SurfaceTool, a0: Vector3, a1: Vector3, b0: Vector3, b1: Vector3, col: Color) -> void:
-	var verts: Array[Vector3] = [a0, b1, a1, a0, b0, b1]
-	for v in verts:
-		st.set_color(col)
-		st.add_vertex(v)
-
-
 func _wp_pos(wp: Dictionary) -> Vector3:
 	return Vector3(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)), float(wp.get("z", 0.0)))
 
@@ -590,10 +759,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_hud.close_logs()
 		else:
 			_return_home()
-	elif event.is_action_pressed("ui_up") and (_hud == null or not _hud.is_logs_open()):
+	elif _scene_ready and event.is_action_pressed("ui_up") and (_hud == null or not _hud.is_logs_open()):
 		get_viewport().set_input_as_handled()
 		_speed_kmh = minf(_speed_kmh + SPEED_STEP_KMH, MAX_SPEED_KMH)
-	elif event.is_action_pressed("ui_down") and (_hud == null or not _hud.is_logs_open()):
+	elif _scene_ready and event.is_action_pressed("ui_down") and (_hud == null or not _hud.is_logs_open()):
 		get_viewport().set_input_as_handled()
 		_speed_kmh = maxf(_speed_kmh - SPEED_STEP_KMH, MIN_SPEED_KMH)
 
