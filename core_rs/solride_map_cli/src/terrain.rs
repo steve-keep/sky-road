@@ -725,7 +725,10 @@ mod tests {
         let png_a = mask_a.to_png_bytes().expect("png A");
         let png_b = mask_b.to_png_bytes().expect("png B");
         assert_eq!(png_a, png_b);
-        assert_eq!(&png_a[0..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(
+            &png_a[0..8],
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+        );
         assert_eq!(&png_a[12..16], b"IHDR");
         let w = u32::from_be_bytes([png_a[16], png_a[17], png_a[18], png_a[19]]);
         let h = u32::from_be_bytes([png_a[20], png_a[21], png_a[22], png_a[23]]);
@@ -769,12 +772,12 @@ mod tests {
         let mut heights = Vec::with_capacity(15);
         for _row in 0..3 {
             heights.push(30.0); // x=-20
-            heights.push(5.0);  // x=-10
+            heights.push(5.0); // x=-10
             heights.push(7.84); // x=0
-            heights.push(2.0);  // x=+10
-            heights.push(0.0);  // x=+20 (coastal sea side, outside inland corridor)
+            heights.push(2.0); // x=+10
+            heights.push(0.0); // x=+20 (coastal sea side, outside inland corridor)
         }
-        heights[1 * 5 + 1] = -0.5; // inland hollow inside corridor
+        heights[6] = -0.5; // row=1, col=1: inland hollow inside corridor
         let grid = TerrainGrid {
             width: 5,
             height: 3,

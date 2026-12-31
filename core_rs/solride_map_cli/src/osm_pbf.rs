@@ -957,7 +957,11 @@ impl SectorWorld {
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         out.push('{');
-        let _ = write!(out, "\"sector_id\":\"{}\",\"buildings\":[", escape_json(&self.sector_id));
+        let _ = write!(
+            out,
+            "\"sector_id\":\"{}\",\"buildings\":[",
+            escape_json(&self.sector_id)
+        );
         for (i, b) in self.buildings.iter().enumerate() {
             if i > 0 {
                 out.push(',');
@@ -1186,7 +1190,11 @@ mod tests {
             3,
             &build_way(200, &[(3, 4), (5, 6)], &[21, 22, 23, 24, 21]),
         );
-        write_bytes_field(&mut group, 3, &build_way(300, &[(9, 10)], &[21, 22, 23, 24]));
+        write_bytes_field(
+            &mut group,
+            3,
+            &build_way(300, &[(9, 10)], &[21, 22, 23, 24]),
+        );
         write_bytes_field(&mut group, 3, &build_way(400, &[(11, 12)], &[10, 11]));
         write_bytes_field(&mut group, 3, &build_way(500, &[(13, 14)], &[21, 22, 23]));
 
