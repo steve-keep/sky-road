@@ -5,11 +5,11 @@
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_6a233"]
 noise_type = 0
 seed = 4
-fractal_octaves = 6
+fractal_octaves = 4
 
 [resource]
-width = 1024
-height = 1024
+width = 512
+height = 512
 noise = SubResource("FastNoiseLite_6a233")
 color_ramp = SubResource("Gradient_7q0hw")
 seamless = true

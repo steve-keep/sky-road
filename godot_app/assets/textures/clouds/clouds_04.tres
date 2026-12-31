@@ -5,8 +5,8 @@ noise_type = 2
 fractal_octaves = 3
 
 [resource]
-width = 1024
-height = 1024
+width = 512
+height = 512
 noise = SubResource("FastNoiseLite_cysbe")
 seamless = true
 invert = true
