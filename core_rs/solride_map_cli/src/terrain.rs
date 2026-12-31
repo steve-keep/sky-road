@@ -10,12 +10,18 @@ use std::io::Write;
 /// Binary magic header for `terrain_height.bin` (`SRHT` v1 little-endian).
 pub const TERRAIN_MAGIC: [u8; 4] = *b"SRHT";
 pub const TERRAIN_VERSION: u32 = 1;
-/// Slight recess under the road ribbon so carved terrain never z-fights or pokes through asphalt.
-pub const ROAD_RECESS_M: f64 = 0.08;
+/// Recess under the road ribbon so carved terrain never z-fights or pokes through asphalt.
+pub const ROAD_RECESS_M: f64 = 0.16;
+/// Nominal sea-level water datum used by SRHT intersection diagnostics (meters).
+pub const WATER_PLANE_Y_M: f64 = 0.0;
+/// Minimum elevation floor for carved inland roadbed/shoulder vertices when road_y >= 0.45 m.
+pub const INLAND_MIN_CLEARANCE_M: f64 = 0.25;
+/// Gradient threshold (`|dY/dX|` or `|dY/dZ|`, 1.0 = 45 deg) flagged as an extreme cliff step.
+pub const EXTREME_SLOPE_DYDX: f64 = 1.0;
 /// Distance outside the roadbed edge where the red biome-mask channel reaches `1.0`.
 pub const MASK_ROAD_OUTER_M: f64 = 12.0;
 /// Surface-normal slope (`1.0 - normal.y`) where the green mask channel reaches `1.0`.
-pub const MASK_SLOPE_CLIFF: f64 = 0.55;
+pub const MASK_SLOPE_CLIFF: f64 = 0.48;
 /// Coastal elevation ceiling (meters) where the blue water/beach proximity mask begins fading.
 pub const MASK_COAST_MAX_HEIGHT_M: f64 = 4.5;
 /// Height threshold (meters) treated as shoreline/water proximity (`B = 255`).
@@ -30,7 +36,7 @@ pub struct TerrainConfig {
     pub cell_size_m: f64,
     /// Half-width of the flattened roadbed (`3.5 m` = `7.0 m` road width).
     pub road_half_width_m: f64,
-    /// Smoothstep shoulder blend zone width outside the roadbed edge (`4.0 m`).
+    /// Smoothstep shoulder blend zone width outside the roadbed edge (`4.5 m`).
     pub shoulder_blend_m: f64,
 }
 
@@ -38,10 +44,51 @@ impl Default for TerrainConfig {
     fn default() -> Self {
         Self {
             buffer_m: 150.0,
-            cell_size_m: 10.0,
+            // 6.0 m resolves the narrow coastal ledge between road and sea while staying Mobile-safe.
+            cell_size_m: 6.0,
             road_half_width_m: 3.5,
-            shoulder_blend_m: 4.0,
+            shoulder_blend_m: 4.5,
         }
+    }
+}
+
+/// Diagnostic summary emitted during sector builds to catch water intersections & cliff jumps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainDiagnostics {
+    pub width: u32,
+    pub height: u32,
+    pub cell_size_m: f32,
+    pub min_height_m: f32,
+    pub max_height_m: f32,
+    pub water_level_m: f32,
+    /// Number of SRHT vertices inside the inland corridor (<= 0 m side or roadbed) with `y <= water_level_m`.
+    pub inland_water_intersections: usize,
+    /// Number of grid edges exceeding `EXTREME_SLOPE_DYDX` (`|dY/dX|` or `|dY/dZ|`).
+    pub steep_step_count: usize,
+    /// Maximum observed adjacent-cell slope ratio (`max(|dY/dX|, |dY/dZ|)`).
+    pub max_dydx: f32,
+    /// Average terrain-minus-road height delta at -12 m (left/inland) across sampled spline stations.
+    pub left_corridor_delta_m: f32,
+    /// Average terrain-minus-road height delta at +12 m (right/coastal) across sampled spline stations.
+    pub right_corridor_delta_m: f32,
+}
+
+impl TerrainDiagnostics {
+    pub fn format_summary(&self) -> String {
+        format!(
+            "SRHT {}x{} (cell={:.1}m) y=[{:.2}, {:.2}]m inland_y<={:.2}m={} steep_steps(>1.0)={} max_dydx={:.2} left_d12={:+.2}m right_d12={:+.2}m",
+            self.width,
+            self.height,
+            self.cell_size_m,
+            self.min_height_m,
+            self.max_height_m,
+            self.water_level_m,
+            self.inland_water_intersections,
+            self.steep_step_count,
+            self.max_dydx,
+            self.left_corridor_delta_m,
+            self.right_corridor_delta_m,
+        )
     }
 }
 
@@ -67,9 +114,10 @@ pub struct TerrainMask {
     pub rgb: Vec<u8>,
 }
 
-fn nearest_road_point(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64) {
+fn nearest_road_point_signed(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64, f64) {
     let mut best_dist_sq = f64::INFINITY;
     let mut best_y = spline[0].y;
+    let mut best_signed_lat = 0.0;
     for pair in spline.windows(2) {
         let a = pair[0];
         let b = pair[1];
@@ -83,13 +131,29 @@ fn nearest_road_point(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64)
         };
         let cx = a.x + dx * t;
         let cz = a.z + dz * t;
-        let dist_sq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+        let ox = px - cx;
+        let oz = pz - cz;
+        let dist_sq = ox * ox + oz * oz;
         if dist_sq < best_dist_sq {
             best_dist_sq = dist_sq;
             best_y = a.y + (b.y - a.y) * t;
+            if len_sq > 1e-9 {
+                let inv_len = 1.0 / len_sq.sqrt();
+                // Right vector matching Godot Y-up `fwd.cross(Vector3.UP)` = `(-fz, 0, fx)`.
+                let rx = -dz * inv_len;
+                let rz = dx * inv_len;
+                best_signed_lat = ox * rx + oz * rz;
+            } else {
+                best_signed_lat = 0.0;
+            }
         }
     }
-    (best_dist_sq.sqrt(), best_y)
+    (best_dist_sq.sqrt(), best_y, best_signed_lat)
+}
+
+fn nearest_road_point(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64) {
+    let (dist, y, _) = nearest_road_point_signed(px, pz, spline);
+    (dist, y)
 }
 
 fn smoothstep(t: f64) -> f64 {
@@ -136,7 +200,7 @@ pub fn build_carved_terrain(
         let gz = origin_z + row as f64 * config.cell_size_m;
         for col in 0..width {
             let gx = origin_x + col as f64 * config.cell_size_m;
-            let (dist_to_road, road_y) = nearest_road_point(gx, gz, spline);
+            let (dist_to_road, road_y, signed_lat) = nearest_road_point_signed(gx, gz, spline);
             let geo = proj.unproject(Point2D { x: gx, z: gz });
             let raw_y = dem
                 .sample_bilinear(geo.lat, geo.lon)
@@ -144,7 +208,7 @@ pub fn build_carved_terrain(
                 .unwrap_or(road_y);
 
             let carved_target = road_y - ROAD_RECESS_M;
-            let final_y = if dist_to_road <= config.road_half_width_m {
+            let mut final_y = if dist_to_road <= config.road_half_width_m {
                 carved_target
             } else if dist_to_road <= outer_edge {
                 let blend =
@@ -153,6 +217,14 @@ pub fn build_carved_terrain(
             } else {
                 raw_y
             };
+            // Keep inland roadbed & shoulder corridor strictly above water datum so ocean planes
+            // never bleed through hillside depressions while leaving the coastal sea side untouched.
+            if road_y >= 0.45
+                && (dist_to_road <= config.road_half_width_m
+                    || (signed_lat <= 0.0 && dist_to_road <= outer_edge + config.cell_size_m))
+            {
+                final_y = final_y.max(INLAND_MIN_CLEARANCE_M);
+            }
             heights.push(final_y as f32);
         }
     }
@@ -165,6 +237,138 @@ pub fn build_carved_terrain(
         origin_z: origin_z as f32,
         heights,
     })
+}
+
+fn sample_grid_bilinear(grid: &TerrainGrid, wx: f64, wz: f64) -> Option<f64> {
+    let w = grid.width as usize;
+    let h = grid.height as usize;
+    if w < 2 || h < 2 {
+        return None;
+    }
+    let cell = (grid.cell_size_m as f64).max(1e-4);
+    let fx = (wx - grid.origin_x as f64) / cell;
+    let fz = (wz - grid.origin_z as f64) / cell;
+    if fx < 0.0 || fz < 0.0 || fx > (w - 1) as f64 || fz > (h - 1) as f64 {
+        return None;
+    }
+    let c0 = (fx.floor() as usize).min(w - 2);
+    let r0 = (fz.floor() as usize).min(h - 2);
+    let tx = fx - c0 as f64;
+    let tz = fz - r0 as f64;
+    let h00 = grid.heights[r0 * w + c0] as f64;
+    let h10 = grid.heights[r0 * w + c0 + 1] as f64;
+    let h01 = grid.heights[(r0 + 1) * w + c0] as f64;
+    let h11 = grid.heights[(r0 + 1) * w + c0 + 1] as f64;
+    let top = h00 + (h10 - h00) * tx;
+    let bot = h01 + (h11 - h01) * tx;
+    Some(top + (bot - top) * tz)
+}
+
+/// Audits an `SRHT` grid for inland water-plane intersections, extreme `dY/dX` steps, and corridor deltas.
+pub fn diagnose_terrain(
+    grid: &TerrainGrid,
+    spline: &[SplineWaypoint],
+    config: &TerrainConfig,
+    water_level_m: f64,
+) -> TerrainDiagnostics {
+    let w = grid.width as usize;
+    let h = grid.height as usize;
+    let cell = (grid.cell_size_m as f64).max(1e-4);
+    let outer_corridor = config.road_half_width_m + config.shoulder_blend_m + cell;
+
+    let mut min_h = f64::INFINITY;
+    let mut max_h = f64::NEG_INFINITY;
+    let mut inland_water_intersections = 0usize;
+    let mut steep_step_count = 0usize;
+    let mut max_dydx = 0.0f64;
+
+    for row in 0..h {
+        let gz = grid.origin_z as f64 + row as f64 * cell;
+        for col in 0..w {
+            let idx = row * w + col;
+            let y = grid.heights[idx] as f64;
+            min_h = min_h.min(y);
+            max_h = max_h.max(y);
+
+            if spline.len() >= 2 && y <= water_level_m {
+                let gx = grid.origin_x as f64 + col as f64 * cell;
+                let (dist, _, signed_lat) = nearest_road_point_signed(gx, gz, spline);
+                if dist <= outer_corridor && (dist <= config.road_half_width_m || signed_lat <= 0.0)
+                {
+                    inland_water_intersections += 1;
+                }
+            }
+
+            if col + 1 < w {
+                let dx_slope = ((grid.heights[idx + 1] as f64) - y).abs() / cell;
+                if dx_slope > max_dydx {
+                    max_dydx = dx_slope;
+                }
+                if dx_slope > EXTREME_SLOPE_DYDX {
+                    steep_step_count += 1;
+                }
+            }
+            if row + 1 < h {
+                let dz_slope = ((grid.heights[(row + 1) * w + col] as f64) - y).abs() / cell;
+                if dz_slope > max_dydx {
+                    max_dydx = dz_slope;
+                }
+                if dz_slope > EXTREME_SLOPE_DYDX {
+                    steep_step_count += 1;
+                }
+            }
+        }
+    }
+
+    let mut left_sum = 0.0f64;
+    let mut left_n = 0usize;
+    let mut right_sum = 0.0f64;
+    let mut right_n = 0usize;
+    if spline.len() >= 2 {
+        let step = (spline.len() / 16).max(1);
+        for i in (0..(spline.len() - 1)).step_by(step) {
+            let a = spline[i];
+            let b = spline[i + 1];
+            let dx = b.x - a.x;
+            let dz = b.z - a.z;
+            let len = (dx * dx + dz * dz).sqrt();
+            if len < 1e-6 {
+                continue;
+            }
+            let rx = -dz / len;
+            let rz = dx / len;
+            if let Some(lh) = sample_grid_bilinear(grid, a.x - rx * 12.0, a.z - rz * 12.0) {
+                left_sum += lh - a.y;
+                left_n += 1;
+            }
+            if let Some(rh) = sample_grid_bilinear(grid, a.x + rx * 12.0, a.z + rz * 12.0) {
+                right_sum += rh - a.y;
+                right_n += 1;
+            }
+        }
+    }
+
+    TerrainDiagnostics {
+        width: grid.width,
+        height: grid.height,
+        cell_size_m: grid.cell_size_m,
+        min_height_m: if min_h.is_finite() { min_h as f32 } else { 0.0 },
+        max_height_m: if max_h.is_finite() { max_h as f32 } else { 0.0 },
+        water_level_m: water_level_m as f32,
+        inland_water_intersections,
+        steep_step_count,
+        max_dydx: max_dydx as f32,
+        left_corridor_delta_m: if left_n > 0 {
+            (left_sum / left_n as f64) as f32
+        } else {
+            0.0
+        },
+        right_corridor_delta_m: if right_n > 0 {
+            (right_sum / right_n as f64) as f32
+        } else {
+            0.0
+        },
+    }
 }
 
 /// Computes the deterministic per-vertex RGB biome mask matching `grid` (`terrain_mask.png`).
@@ -531,5 +735,59 @@ mod tests {
         let ihdr_crc = crc32(&png_a[12..29]);
         let stored_crc = u32::from_be_bytes([png_a[29], png_a[30], png_a[31], png_a[32]]);
         assert_eq!(ihdr_crc, stored_crc);
+    }
+
+    #[test]
+    fn diagnoses_inland_water_intersection_and_steep_steps() {
+        let cfg = TerrainConfig {
+            buffer_m: 20.0,
+            cell_size_m: 10.0,
+            road_half_width_m: 3.5,
+            shoulder_blend_m: 4.5,
+        };
+        // Spline runs north along -Z so -X is inland (left) and +X is coastal (right).
+        let spline = vec![
+            SplineWaypoint {
+                index: 0,
+                distance_m: 0.0,
+                x: 0.0,
+                y: 8.0,
+                z: 0.0,
+                grade_pct: 0.0,
+            },
+            SplineWaypoint {
+                index: 1,
+                distance_m: 20.0,
+                x: 0.0,
+                y: 8.0,
+                z: -20.0,
+                grade_pct: 0.0,
+            },
+        ];
+        // 5x3 grid: x = -20, -10, 0, +10, +20; z = -20, -10, 0.
+        // Put a steep cliff jump (+25m across 10m -> dY/dX=2.5) and one inland depression (y=-0.5).
+        let mut heights = Vec::with_capacity(15);
+        for _row in 0..3 {
+            heights.push(30.0); // x=-20
+            heights.push(5.0);  // x=-10
+            heights.push(7.84); // x=0
+            heights.push(2.0);  // x=+10
+            heights.push(0.0);  // x=+20 (coastal sea side, outside inland corridor)
+        }
+        heights[1 * 5 + 1] = -0.5; // inland hollow inside corridor
+        let grid = TerrainGrid {
+            width: 5,
+            height: 3,
+            cell_size_m: 10.0,
+            origin_x: -20.0,
+            origin_z: -20.0,
+            heights,
+        };
+        let diag = diagnose_terrain(&grid, &spline, &cfg, WATER_PLANE_Y_M);
+        assert_eq!(diag.inland_water_intersections, 1);
+        assert!(diag.steep_step_count > 0);
+        assert!(diag.max_dydx >= 2.5);
+        assert!(diag.format_summary().contains("inland_y<=0.00m=1"));
+        assert!(diag.right_corridor_delta_m < 0.0);
     }
 }

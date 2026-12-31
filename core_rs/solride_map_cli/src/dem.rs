@@ -1,4 +1,4 @@
-//! Pure-Rust GeoTIFF DEM reader (EPSG:4326) with bilinear elevation sampling.
+//! Pure-Rust GeoTIFF DEM reader (EPSG:4326) with strip/tile LZW & Deflate decoding.
 
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
@@ -187,8 +187,136 @@ fn extract_epsg(geo_keys: &[u32]) -> Option<u32> {
     None
 }
 
+/// Decodes TIFF 6.0 MSB-first LZW (`compression=5`) with early-change 9..12-bit codes.
+fn decode_lzw_tiff(data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.is_empty() {
+        return Ok(Vec::new());
+    }
+    const CLEAR_CODE: usize = 256;
+    const EOI_CODE: usize = 257;
+    const MAX_TABLE: usize = 4096;
+
+    let total_bits = data.len().saturating_mul(8);
+    let mut bit_pos: usize = 0;
+
+    let read_code = |bit_pos: &mut usize, nbits: usize| -> usize {
+        if *bit_pos + nbits > total_bits {
+            return EOI_CODE;
+        }
+        let mut val: usize = 0;
+        let mut rem = nbits;
+        while rem > 0 {
+            let byte_i = *bit_pos >> 3;
+            let bit_in_byte = *bit_pos & 7;
+            let avail = 8 - bit_in_byte;
+            let take = rem.min(avail);
+            let shift = avail - take;
+            let mask = ((1u16 << take) - 1) as u8;
+            let chunk = (data[byte_i] >> shift) & mask;
+            val = (val << take) | chunk as usize;
+            *bit_pos += take;
+            rem -= take;
+        }
+        val
+    };
+
+    let mut table: Vec<Vec<u8>> = Vec::with_capacity(MAX_TABLE);
+    let reset_table = |tbl: &mut Vec<Vec<u8>>| {
+        tbl.clear();
+        for b in 0u8..=255u8 {
+            tbl.push(vec![b]);
+        }
+        tbl.push(Vec::new()); // CLEAR_CODE (256)
+        tbl.push(Vec::new()); // EOI_CODE (257)
+    };
+    reset_table(&mut table);
+
+    let mut code_size: usize = 9;
+    let mut out: Vec<u8> = Vec::new();
+    let mut prev: Option<Vec<u8>> = None;
+
+    loop {
+        let code = read_code(&mut bit_pos, code_size);
+        if code == EOI_CODE {
+            break;
+        }
+        if code == CLEAR_CODE {
+            reset_table(&mut table);
+            code_size = 9;
+            let next_code = read_code(&mut bit_pos, code_size);
+            if next_code == EOI_CODE {
+                break;
+            }
+            if next_code >= table.len() || next_code == CLEAR_CODE {
+                return Err(format!("Invalid LZW code {next_code} after clear"));
+            }
+            let entry = table[next_code].clone();
+            out.extend_from_slice(&entry);
+            prev = Some(entry);
+            continue;
+        }
+
+        let entry = if code < table.len() {
+            table[code].clone()
+        } else if code == table.len() {
+            if let Some(ref p) = prev {
+                let mut e = Vec::with_capacity(p.len() + 1);
+                e.extend_from_slice(p);
+                e.push(p[0]);
+                e
+            } else {
+                return Err(format!("Invalid LZW KwKwK code {code} with empty prefix"));
+            }
+        } else {
+            return Err(format!(
+                "Invalid LZW code {code} (table len {})",
+                table.len()
+            ));
+        };
+
+        out.extend_from_slice(&entry);
+        if let Some(ref p) = prev {
+            if table.len() < MAX_TABLE {
+                let mut next_entry = Vec::with_capacity(p.len() + 1);
+                next_entry.extend_from_slice(p);
+                next_entry.push(entry[0]);
+                table.push(next_entry);
+                match table.len() {
+                    511 => code_size = 10,
+                    1023 => code_size = 11,
+                    2047 => code_size = 12,
+                    _ => {}
+                }
+            }
+        }
+        prev = Some(entry);
+    }
+
+    Ok(out)
+}
+
+fn decompress_chunk(raw: &[u8], compression: u32, predictor: u32) -> Result<Vec<u8>, String> {
+    if compression == 5 && predictor != 1 {
+        return Err(format!(
+            "Unsupported TIFF LZW predictor {predictor} (expected 1)"
+        ));
+    }
+    match compression {
+        1 => Ok(raw.to_vec()),
+        5 => decode_lzw_tiff(raw),
+        8 | 32946 => {
+            let mut dec = ZlibDecoder::new(raw);
+            let mut buf = Vec::new();
+            dec.read_to_end(&mut buf)
+                .map_err(|e| format!("TIFF zlib decode error: {e}"))?;
+            Ok(buf)
+        }
+        other => Err(format!("Unsupported TIFF compression {other}")),
+    }
+}
+
 impl DemGrid {
-    /// Parses a classic strip-based GeoTIFF (`EPSG:4326`) with uncompressed or Deflate strips.
+    /// Parses a classic strip- or tile-based GeoTIFF (`EPSG:4326`) with None, LZW, or Deflate.
     pub fn from_geotiff_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 8 {
             return Err("File too short to be a GeoTIFF".to_string());
@@ -284,53 +412,123 @@ impl DemGrid {
             .and_then(|t| t.read_ascii(bytes, endian).ok())
             .and_then(|s| s.trim().parse::<f32>().ok());
 
-        let strip_offsets = tags
-            .get(&273)
-            .ok_or("Missing StripOffsets tag")?
-            .read_u32_vec(bytes, endian)?;
-        let strip_counts = tags
-            .get(&279)
-            .ok_or("Missing StripByteCounts tag")?
-            .read_u32_vec(bytes, endian)?;
+        let predictor = tags
+            .get(&317)
+            .and_then(|t| t.read_u32_vec(bytes, endian).ok())
+            .and_then(|v| v.first().copied())
+            .unwrap_or(1);
 
-        let mut elevations = Vec::with_capacity(width * height);
-        for (offset, count) in strip_offsets.iter().zip(strip_counts.iter()) {
-            let start = *offset as usize;
-            let end = start + *count as usize;
-            let raw_strip = bytes
-                .get(start..end)
-                .ok_or_else(|| "TIFF strip out of bounds".to_string())?;
-            let decoded: Vec<u8> = match compression {
-                1 => raw_strip.to_vec(),
-                8 | 32946 => {
-                    let mut dec = ZlibDecoder::new(raw_strip);
-                    let mut buf = Vec::new();
-                    dec.read_to_end(&mut buf)
-                        .map_err(|e| format!("TIFF zlib decode error: {e}"))?;
-                    buf
+        let elevations = if tags.contains_key(&322) && tags.contains_key(&323) {
+            let tile_w = *tags
+                .get(&322)
+                .ok_or("Missing TileWidth tag")?
+                .read_u32_vec(bytes, endian)?
+                .first()
+                .ok_or("Empty TileWidth")? as usize;
+            let tile_h = *tags
+                .get(&323)
+                .ok_or("Missing TileLength tag")?
+                .read_u32_vec(bytes, endian)?
+                .first()
+                .ok_or("Empty TileLength")? as usize;
+            if tile_w == 0 || tile_h == 0 {
+                return Err("Invalid zero GeoTIFF tile dimension".to_string());
+            }
+            let tile_offsets = tags
+                .get(&324)
+                .ok_or("Missing TileOffsets tag")?
+                .read_u32_vec(bytes, endian)?;
+            let tile_counts = tags
+                .get(&325)
+                .ok_or("Missing TileByteCounts tag")?
+                .read_u32_vec(bytes, endian)?;
+            let tiles_x = width.div_ceil(tile_w);
+            let tiles_y = height.div_ceil(tile_h);
+            let expected_tiles = tiles_x.checked_mul(tiles_y).ok_or("Tile count overflow")?;
+            if tile_offsets.len() < expected_tiles || tile_counts.len() < expected_tiles {
+                return Err(format!(
+                    "Incomplete GeoTIFF tile tables: got {}, expected {expected_tiles}",
+                    tile_offsets.len().min(tile_counts.len())
+                ));
+            }
+            let mut grid = vec![0.0f32; width * height];
+            let mut tile_samples = Vec::with_capacity(tile_w * tile_h);
+            for ty in 0..tiles_y {
+                for tx in 0..tiles_x {
+                    let ti = ty * tiles_x + tx;
+                    let start = tile_offsets[ti] as usize;
+                    let end = start + tile_counts[ti] as usize;
+                    let raw_tile = bytes
+                        .get(start..end)
+                        .ok_or_else(|| "TIFF tile out of bounds".to_string())?;
+                    let decoded = decompress_chunk(raw_tile, compression, predictor)?;
+                    tile_samples.clear();
+                    decode_samples(
+                        &decoded,
+                        endian,
+                        bits,
+                        sample_format,
+                        &mut tile_samples,
+                        tile_w * tile_h,
+                    )?;
+                    if tile_samples.len() < tile_w * tile_h {
+                        return Err(format!(
+                            "Incomplete GeoTIFF tile {ti}: got {} samples, expected {}",
+                            tile_samples.len(),
+                            tile_w * tile_h
+                        ));
+                    }
+                    let base_x = tx * tile_w;
+                    let base_y = ty * tile_h;
+                    let copy_w = (width - base_x).min(tile_w);
+                    let copy_h = (height - base_y).min(tile_h);
+                    for ly in 0..copy_h {
+                        let dst_off = (base_y + ly) * width + base_x;
+                        let src_off = ly * tile_w;
+                        grid[dst_off..dst_off + copy_w]
+                            .copy_from_slice(&tile_samples[src_off..src_off + copy_w]);
+                    }
                 }
-                other => {
-                    return Err(format!("Unsupported TIFF compression {other}"));
-                }
-            };
-            decode_samples(
-                &decoded,
-                endian,
-                bits,
-                sample_format,
-                &mut elevations,
-                width * height,
-            )?;
-        }
+            }
+            grid
+        } else {
+            let strip_offsets = tags
+                .get(&273)
+                .ok_or("Missing StripOffsets tag")?
+                .read_u32_vec(bytes, endian)?;
+            let strip_counts = tags
+                .get(&279)
+                .ok_or("Missing StripByteCounts tag")?
+                .read_u32_vec(bytes, endian)?;
 
-        if elevations.len() < width * height {
-            return Err(format!(
-                "Incomplete GeoTIFF raster: got {} samples, expected {}",
-                elevations.len(),
-                width * height
-            ));
-        }
-        elevations.truncate(width * height);
+            let mut out = Vec::with_capacity(width * height);
+            for (offset, count) in strip_offsets.iter().zip(strip_counts.iter()) {
+                let start = *offset as usize;
+                let end = start + *count as usize;
+                let raw_strip = bytes
+                    .get(start..end)
+                    .ok_or_else(|| "TIFF strip out of bounds".to_string())?;
+                let decoded = decompress_chunk(raw_strip, compression, predictor)?;
+                decode_samples(
+                    &decoded,
+                    endian,
+                    bits,
+                    sample_format,
+                    &mut out,
+                    width * height,
+                )?;
+            }
+
+            if out.len() < width * height {
+                return Err(format!(
+                    "Incomplete GeoTIFF raster: got {} samples, expected {}",
+                    out.len(),
+                    width * height
+                ));
+            }
+            out.truncate(width * height);
+            out
+        };
 
         Ok(Self {
             width,
@@ -536,5 +734,120 @@ mod tests {
         let wrong_epsg = build_test_geotiff(false, 3857);
         assert!(DemGrid::from_geotiff_bytes(&wrong_epsg).is_err());
         assert!(DemGrid::from_geotiff_bytes(b"NOPE1234").is_err());
+    }
+
+    fn encode_lzw_tiff_simple(raw: &[u8]) -> Vec<u8> {
+        // Emit valid MSB-first 9-bit CLEAR + literal bytes + EOI (no dict merges needed for tests).
+        let mut bits = Vec::<u8>::new();
+        let mut acc: u32 = 0;
+        let mut nbits: u32 = 0;
+        let mut push_code = |code: u16| {
+            acc = (acc << 9) | code as u32;
+            nbits += 9;
+            while nbits >= 8 {
+                nbits -= 8;
+                bits.push(((acc >> nbits) & 0xff) as u8);
+            }
+        };
+        push_code(256); // CLEAR
+        for &b in raw {
+            push_code(b as u16);
+        }
+        push_code(257); // EOI
+        if nbits > 0 {
+            bits.push(((acc << (8 - nbits)) & 0xff) as u8);
+        }
+        bits
+    }
+
+    #[test]
+    fn parses_tiled_lzw_geotiff_and_clips_edge_tiles() {
+        // 3x3 raster packed across 2x2 tiles of size 2x2 (rightmost & bottom tiles clip cleanly).
+        let tiles_raw: [[f32; 4]; 4] = [
+            [10.0, 20.0, 30.0, 40.0], // tx=0, ty=0
+            [50.0, -9.0, 60.0, -9.0], // tx=1, ty=0 (col 2)
+            [70.0, 80.0, -9.0, -9.0], // tx=0, ty=1 (row 2)
+            [90.0, -9.0, -9.0, -9.0], // tx=1, ty=1 (col 2, row 2)
+        ];
+        let encoded_tiles: Vec<Vec<u8>> = tiles_raw
+            .iter()
+            .map(|t| {
+                let mut raw = Vec::with_capacity(16);
+                for v in t {
+                    raw.extend_from_slice(&v.to_le_bytes());
+                }
+                encode_lzw_tiff_simple(&raw)
+            })
+            .collect();
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"II");
+        buf.extend_from_slice(&42u16.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+
+        let num_entries: u16 = 13;
+        buf.extend_from_slice(&num_entries.to_le_bytes());
+        let tie_off = (8 + 2 + (num_entries as usize) * 12) as u32;
+        let scale_off = tie_off + 6 * 8;
+        let geokey_off = scale_off + 3 * 8;
+        let tile_offs_pos = geokey_off + 8 * 2;
+        let tile_cnts_pos = tile_offs_pos + 4 * 4;
+        let mut cursor = tile_cnts_pos + 4 * 4;
+        let mut offsets = [0u32; 4];
+        let mut counts = [0u32; 4];
+        for (i, t) in encoded_tiles.iter().enumerate() {
+            offsets[i] = cursor;
+            counts[i] = t.len() as u32;
+            cursor += t.len() as u32;
+        }
+
+        let push_entry = |b: &mut Vec<u8>, tag: u16, ty: u16, count: u32, val: [u8; 4]| {
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&ty.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes());
+            b.extend_from_slice(&val);
+        };
+        push_entry(&mut buf, 256, 4, 1, 3u32.to_le_bytes()); // ImageWidth = 3
+        push_entry(&mut buf, 257, 4, 1, 3u32.to_le_bytes()); // ImageLength = 3
+        push_entry(&mut buf, 258, 3, 1, [32, 0, 0, 0]);
+        push_entry(&mut buf, 259, 3, 1, [5, 0, 0, 0]); // LZW
+        push_entry(&mut buf, 317, 3, 1, [1, 0, 0, 0]); // Predictor = 1
+        push_entry(&mut buf, 322, 4, 1, 2u32.to_le_bytes()); // TileWidth = 2
+        push_entry(&mut buf, 323, 4, 1, 2u32.to_le_bytes()); // TileLength = 2
+        push_entry(&mut buf, 324, 4, 4, tile_offs_pos.to_le_bytes());
+        push_entry(&mut buf, 325, 4, 4, tile_cnts_pos.to_le_bytes());
+        push_entry(&mut buf, 339, 3, 1, [3, 0, 0, 0]); // Float32
+        push_entry(&mut buf, 33550, 12, 3, scale_off.to_le_bytes());
+        push_entry(&mut buf, 33922, 12, 6, tie_off.to_le_bytes());
+        push_entry(&mut buf, 34735, 3, 8, geokey_off.to_le_bytes());
+
+        for v in [0.0f64, 0.0, 0.0, 2.70, 39.55, 0.0] {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [0.01f64, 0.01, 0.0] {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        for k in [1u16, 1, 0, 1, 2048, 0, 1, 4326] {
+            buf.extend_from_slice(&k.to_le_bytes());
+        }
+        for o in offsets {
+            buf.extend_from_slice(&o.to_le_bytes());
+        }
+        for c in counts {
+            buf.extend_from_slice(&c.to_le_bytes());
+        }
+        for t in encoded_tiles {
+            buf.extend_from_slice(&t);
+        }
+
+        let dem = DemGrid::from_geotiff_bytes(&buf).expect("valid tiled LZW geotiff");
+        assert_eq!(dem.width, 3);
+        assert_eq!(dem.height, 3);
+        assert_eq!(
+            dem.elevations,
+            vec![10.0, 20.0, 50.0, 30.0, 40.0, 60.0, 70.0, 80.0, 90.0]
+        );
+        let br = dem.sample_bilinear(39.53, 2.72).expect("bottom-right sample");
+        assert!((br - 90.0).abs() < 1e-4);
     }
 }

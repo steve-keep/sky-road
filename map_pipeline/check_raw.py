@@ -145,6 +145,74 @@ def extract_epsg(geo_keys: list[Any]) -> int | None:
     return None
 
 
+def decode_lzw_tiff(data: bytes) -> bytes:
+    """Decode TIFF 6.0 MSB-first LZW (compression=5, 9..12-bit early-change codes)."""
+    if not data:
+        return b""
+    clear_code = 256
+    eoi_code = 257
+    total_bits = len(data) * 8
+    bit_pos = 0
+
+    def read_code(nbits: int) -> int:
+        nonlocal bit_pos
+        if bit_pos + nbits > total_bits:
+            return eoi_code
+        val = 0
+        rem = nbits
+        while rem > 0:
+            byte_i = bit_pos >> 3
+            bit_in_byte = bit_pos & 7
+            avail = 8 - bit_in_byte
+            take = rem if rem < avail else avail
+            shift = avail - take
+            mask = ((1 << take) - 1) << shift
+            val = (val << take) | ((data[byte_i] & mask) >> shift)
+            bit_pos += take
+            rem -= take
+        return val
+
+    table = [bytes([i]) for i in range(256)] + [b"", b""]
+    code_size = 9
+    out = bytearray()
+    prev: bytes | None = None
+
+    while True:
+        code = read_code(code_size)
+        if code == eoi_code:
+            break
+        if code == clear_code:
+            table = [bytes([i]) for i in range(256)] + [b"", b""]
+            code_size = 9
+            code = read_code(code_size)
+            if code == eoi_code:
+                break
+            if code >= len(table):
+                raise ValueError(f"Bad LZW code {code} after clear")
+            entry = table[code]
+            out.extend(entry)
+            prev = entry
+            continue
+        if code < len(table):
+            entry = table[code]
+        elif code == len(table) and prev is not None:
+            entry = prev + prev[:1]
+        else:
+            raise ValueError(f"Bad LZW code {code} (table len {len(table)})")
+        out.extend(entry)
+        if prev is not None and len(table) < 4096:
+            table.append(prev + entry[:1])
+            n = len(table)
+            if n == 511:
+                code_size = 10
+            elif n == 1023:
+                code_size = 11
+            elif n == 2047:
+                code_size = 12
+        prev = entry
+    return bytes(out)
+
+
 def sample_elevation_minmax(
     path: pathlib.Path, tags: dict[int, list[Any]]
 ) -> tuple[float, float, int] | None:
@@ -153,12 +221,15 @@ def sample_elevation_minmax(
     height = int(tags.get(257, [0])[0])
     bits = int(tags.get(258, [0])[0])
     compression = int(tags.get(259, [1])[0])
+    predictor = int(tags.get(317, [1])[0])
     sample_format = int(tags.get(339, [1])[0])
-    strip_offsets = tags.get(273, [])
-    strip_counts = tags.get(279, [])
-    if not width or not height or not strip_offsets or not strip_counts:
+    chunk_offsets = tags.get(273, []) or tags.get(324, [])
+    chunk_counts = tags.get(279, []) or tags.get(325, [])
+    if not width or not height or not chunk_offsets or not chunk_counts:
         return None
-    if compression not in (1, 8, 32946):
+    if compression not in (1, 5, 8, 32946):
+        return None
+    if compression == 5 and predictor != 1:
         return None
 
     if sample_format == 3 and bits == 32:
@@ -185,15 +256,17 @@ def sample_elevation_minmax(
     min_val = math.inf
     max_val = -math.inf
     count_valid = 0
-    # Sample evenly across strips so verification stays fast even on large rasters.
-    step = max(1, len(strip_offsets) // 64)
+    # Sample evenly across strips/tiles so verification stays fast even on large rasters.
+    step = max(1, len(chunk_offsets) // 64)
     with path.open("rb") as f:
-        for idx in range(0, len(strip_offsets), step):
-            offset = int(strip_offsets[idx])
-            byte_count = int(strip_counts[idx])
+        for idx in range(0, len(chunk_offsets), step):
+            offset = int(chunk_offsets[idx])
+            byte_count = int(chunk_counts[idx])
             f.seek(offset)
             chunk = f.read(byte_count)
-            if compression in (8, 32946):
+            if compression == 5:
+                chunk = decode_lzw_tiff(chunk)
+            elif compression in (8, 32946):
                 chunk = zlib.decompress(chunk)
             n_items = len(chunk) // item_bytes
             if n_items <= 0:

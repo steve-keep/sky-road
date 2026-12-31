@@ -12,7 +12,10 @@ use projection::{resample_polyline, BBox, LocalProjection};
 use smoothing::{build_road_spline, serialize_road_spline_json};
 use std::fs;
 use std::path::Path;
-use terrain::{build_carved_terrain, build_terrain_mask, TerrainConfig};
+use terrain::{
+    build_carved_terrain, build_terrain_mask, diagnose_terrain, TerrainConfig, TerrainDiagnostics,
+    WATER_PLANE_Y_M,
+};
 
 pub const DEFAULT_RESAMPLE_INTERVAL_M: f64 = 5.0;
 pub const DEFAULT_MAX_GRADE_PCT: f64 = 25.0;
@@ -47,6 +50,7 @@ pub struct SectorArtifacts {
     pub terrain_mask_png: Vec<u8>,
     pub sector_world_json: String,
     pub waypoint_count: usize,
+    pub diagnostics: TerrainDiagnostics,
 }
 
 pub fn cli_banner() -> String {
@@ -81,6 +85,7 @@ pub fn build_sector_bundle(
     let spline = build_road_spline(&resampled, &raw_elevations, config.max_grade_pct)?;
     let road_spline_json = serialize_road_spline_json(&spline);
     let terrain = build_carved_terrain(&spline, &proj, &dem, &config.terrain)?;
+    let diagnostics = diagnose_terrain(&terrain, &spline, &config.terrain, WATER_PLANE_Y_M);
     let terrain_mask = build_terrain_mask(&terrain, &spline, &config.terrain)?;
     let terrain_mask_png = terrain_mask.to_png_bytes()?;
     let sector_world = extract_sector_world(
@@ -98,6 +103,7 @@ pub fn build_sector_bundle(
         terrain_mask_png,
         sector_world_json: sector_world.to_json(),
         waypoint_count: spline.len(),
+        diagnostics,
     })
 }
 
@@ -140,6 +146,7 @@ pub fn build_sector_to_dir(
         .map_err(|e| format!("Failed writing terrain_mask.png: {e}"))?;
     fs::write(out_dir.join("sector_world.json"), bundle.sector_world_json)
         .map_err(|e| format!("Failed writing sector_world.json: {e}"))?;
+    println!("[DIAG] {}", bundle.diagnostics.format_summary());
     Ok(bundle.waypoint_count)
 }
 

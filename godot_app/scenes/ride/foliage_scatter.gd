@@ -37,6 +37,7 @@ func build(
 	var scrub_xf: Array[Transform3D] = []
 	var scrub_c: Array[Color] = []
 	var boulder_xf: Array[Transform3D] = []
+	var cliff_outcrop_xf: Array[Transform3D] = []
 	var grass_xf: Array[Transform3D] = []
 	var grass_c: Array[Color] = []
 	var poppy_xf: Array[Transform3D] = []
@@ -60,7 +61,7 @@ func build(
 			var wx: float = pos.x + right.x * (side * dist_out) + fwd.x * jitter_fwd
 			var wz: float = pos.z + right.z * (side * dist_out) + fwd.z * jitter_fwd
 			var wy: float = float(terrain_fn.call(wx, wz, d))
-			if wy < 1.1 or wy < -9000.0:
+			if wy < 0.35 or wy < -9000.0:
 				continue
 
 			# Deterministic seed derived from world (x, z) coordinates.
@@ -77,10 +78,25 @@ func build(
 			var has_mask: bool = terrain_mask_img != null and not terrain_bounds.is_empty()
 			if has_mask and mask_col.r < 0.25:
 				continue
+			var near_water: bool = (has_mask and mask_col.b > 0.82) or wy < 1.8
+			var steep_cliff: bool = has_mask and mask_col.g > 0.55
+
+			# Steep cliff faces get deeply anchored limestone outcrops instead of flat green walls.
+			if (steep_cliff or (side < 0.0 and dist_out > 10.5 and dist_out < 36.0 and roll < 0.28)):
+				var cfp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
+				if bool(cfp["valid"]) and float(cfp["slope"]) > 0.26:
+					var c_sc: Vector3 = Vector3(
+						lerpf(1.25, 2.65, scale_u),
+						lerpf(1.15, 2.55, tilt_u),
+						lerpf(1.05, 2.15, tilt_v)
+					)
+					var cb: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, lerpf(-0.18, 0.18, tilt_u))
+					cliff_outcrop_xf.append(Transform3D(cb.scaled(c_sc), Vector3(wx, float(cfp["min_y"]) - 1.35, wz)))
+					continue
 			if has_mask and mask_col.g > 0.78:
 				continue
-			var near_water: bool = has_mask and mask_col.b > 0.82
-			var steep_cliff: bool = has_mask and mask_col.g > 0.62
+			if wy < 1.1 and roll >= 0.45:
+				continue
 
 			# Optional zone bias from sector_world.json polygons.
 			var zone_kind: String = _find_zone_kind(zone_cache, wx, wz)
@@ -217,6 +233,17 @@ func build(
 		rock_mat.vertex_color_is_srgb = true
 		rock_mat.roughness = 0.88
 		add_child(_make_static_instanced("CoastalBoulders", _build_boulder_mesh(), rock_mat, boulder_xf))
+	if not cliff_outcrop_xf.is_empty():
+		var outcrop_mesh: Mesh = null
+		if plugin_resolver != null:
+			outcrop_mesh = plugin_resolver.resolve_mesh("props", "cliff_outcrop.tres")
+		if outcrop_mesh == null:
+			outcrop_mesh = _build_cliff_outcrop_mesh()
+		var cliff_mat := StandardMaterial3D.new()
+		cliff_mat.vertex_color_use_as_albedo = true
+		cliff_mat.vertex_color_is_srgb = true
+		cliff_mat.roughness = 0.91
+		add_child(_make_static_instanced("CliffOutcrops", outcrop_mesh, cliff_mat, cliff_outcrop_xf))
 	if not grass_xf.is_empty():
 		var m: ArrayMesh = _build_tuft_mesh(Color("#B2A15F"), 0.52, 0.56)
 		add_child(_make_instanced("CoastalGrassTufts", m, _wind_mat(wind_shader, 0.10, 2.2), grass_xf, grass_c))
@@ -432,7 +459,7 @@ func _make_instanced(
 
 func _make_static_instanced(
 	node_name: String,
-	mesh: ArrayMesh,
+	mesh: Mesh,
 	mat: Material,
 	transforms: Array[Transform3D]
 ) -> MultiMeshInstance3D:
@@ -645,6 +672,21 @@ func _build_boulder_mesh() -> ArrayMesh:
 	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 0.5).scaled(Vector3(1.22, 0.76, 0.96)), Vector3(0.0, 0.36, 0.0)), stone_lit)
 	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 1.8).scaled(Vector3(0.76, 0.62, 0.70)), Vector3(0.68, 0.24, 0.22)), stone_mid)
 	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 2.7).scaled(Vector3(0.64, 0.44, 0.58)), Vector3(-0.46, 0.18, -0.32)), stone_moss)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_cliff_outcrop_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lime_hi := Color("#ACA08D")
+	var lime_mid := Color("#8D806E")
+	var lime_dark := Color("#665C4E")
+	var slab := BoxMesh.new()
+	slab.size = Vector3(1.8, 1.5, 1.4)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 0.25) * Basis(Vector3.RIGHT, 0.14), Vector3(0.0, 0.72, 0.0)), lime_hi)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 1.05).scaled(Vector3(0.85, 1.35, 0.78)), Vector3(0.92, 0.96, 0.26)), lime_mid)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, -0.65).scaled(Vector3(0.75, 0.88, 0.90)), Vector3(-0.88, 0.46, -0.34)), lime_dark)
 	st.generate_normals()
 	return st.commit()
 

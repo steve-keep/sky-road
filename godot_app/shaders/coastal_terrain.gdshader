@@ -27,16 +27,17 @@ uniform vec2 terrain_span_xz = vec2(1.0, 1.0);
 uniform vec2 terrain_texel_size = vec2(0.0, 0.0);
 
 uniform float sea_level_y : hint_range(-10.0, 10.0) = 0.0;
-uniform float sand_max_height : hint_range(0.5, 25.0) = 4.5;
-uniform float cliff_slope_start : hint_range(0.05, 0.9) = 0.20;
-uniform float cliff_slope_end : hint_range(0.15, 0.98) = 0.48;
-uniform float macro_scale : hint_range(0.005, 0.15) = 0.022;
-uniform float detail_scale : hint_range(0.02, 0.4) = 0.095;
-uniform float bump_strength : hint_range(0.0, 1.0) = 0.34;
+uniform float sand_max_height : hint_range(0.5, 25.0) = 5.2;
+uniform float cliff_slope_start : hint_range(0.05, 0.9) = 0.13;
+uniform float cliff_slope_end : hint_range(0.15, 0.98) = 0.36;
+uniform float macro_scale : hint_range(0.005, 0.15) = 0.028;
+uniform float detail_scale : hint_range(0.02, 0.4) = 0.11;
+uniform float bump_strength : hint_range(0.0, 1.0) = 0.42;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
-varying float v_shoulder_mask;
+// R = road shoulder proximity (1 = gravel edge), G = cliff slope, B = coastal shore proximity.
+varying vec3 v_terrain_attr;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -74,7 +75,7 @@ float triplanar_noise(vec3 wp, vec3 wn, float scale, float y_scale) {
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_shoulder_mask = COLOR.r;
+	v_terrain_attr = COLOR.rgb;
 }
 
 void fragment() {
@@ -89,19 +90,24 @@ void fragment() {
 	float rock_broad = triplanar_noise(warped_pos, n, detail_scale * 0.55, 1.35);
 	float ground_med = value_noise(v_world_pos.xz * detail_scale + vec2(macro * 3.1, -macro * 2.4));
 
-	// Sample optional data-driven biome splat mask emitted by solride_map_cli.
-	float mask_shoulder = clamp(v_shoulder_mask, 0.0, 1.0);
-	float mask_cliff = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.20);
-	float mask_shore = 1.0 - smoothstep(sand_max_height * 0.20, sand_max_height + macro * 2.8, h);
+	// Per-vertex attributes (always present on both SRHT and procedural meshes).
+	float mask_shoulder = clamp(v_terrain_attr.r, 0.0, 1.0);
+	float slope_cliff = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.16);
+	float mask_cliff = clamp(max(slope_cliff, v_terrain_attr.g * 0.92), 0.0, 1.0);
+	float height_shore = 1.0 - smoothstep(sand_max_height * 0.18, sand_max_height + macro * 2.4, h);
+	float mask_shore = clamp(max(height_shore, v_terrain_attr.b * 0.85), 0.0, 1.0);
+
+	// Blend optional high-precision splat mask texture emitted by solride_map_cli.
 	if (use_mask_tex) {
 		vec2 uv_raw = clamp((v_world_pos.xz - terrain_origin_xz) / max(terrain_span_xz, vec2(1.0)), vec2(0.0), vec2(1.0));
 		vec2 mask_uv = mix(terrain_texel_size * 0.5, vec2(1.0) - terrain_texel_size * 0.5, uv_raw);
 		vec3 splat = texture(terrain_mask_tex, mask_uv).rgb;
 		// R = 0 right next to road edge (shoulder gravel), R = 1 open terrain.
-		mask_shoulder = 1.0 - smoothstep(0.05, 0.42, splat.r + (ground_med - 0.5) * 0.08);
+		float tex_shoulder = 1.0 - smoothstep(0.05, 0.42, splat.r + (ground_med - 0.5) * 0.08);
+		mask_shoulder = max(tex_shoulder, mask_shoulder * 0.65);
 		// G = DEM normal slope steepness blended with fine per-fragment normal detail.
-		float combined_cliff = mix(splat.g, smoothstep(cliff_slope_start, cliff_slope_end, slope), 0.35);
-		mask_cliff = smoothstep(0.18, 0.72, combined_cliff + (macro - 0.5) * 0.16);
+		float combined_cliff = mix(splat.g, slope_cliff, 0.42);
+		mask_cliff = smoothstep(0.16, 0.64, combined_cliff + (macro - 0.5) * 0.16);
 		// B = coastal / water proximity mask.
 		mask_shore = clamp(max(splat.b, mask_shore * 0.65), 0.0, 1.0);
 	}

@@ -7,6 +7,8 @@ extends Node3D
 
 const ROAD_WIDTH_M: float = 7.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
+# Keep ocean surface & wave crests strictly below y=0.0 so shallow water never pokes into coastal berms.
+const OCEAN_LEVEL_Y: float = -0.18
 const DEFAULT_SPEED_KMH: float = 28.0
 const MIN_SPEED_KMH: float = 10.0
 const MAX_SPEED_KMH: float = 60.0
@@ -100,6 +102,7 @@ func _run_staged_load() -> void:
 	_rebuild_waypoint_cache()
 	var t_spline_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
 	_safe_log("INFO", "RIDE", "Sector loaded: real=" + str(_is_real_sector) + " waypoints=" + str(_waypoints.size()) + " len_m=" + ("%.1f" % _total_length_m))
+	_log_terrain_diagnostics()
 	_safe_log("INFO", "PERF", "spline_and_cache=" + ("%.1f" % t_spline_ms) + "ms")
 	await get_tree().process_frame
 
@@ -348,6 +351,62 @@ func _load_sector_data() -> void:
 			if wp is Dictionary:
 				_sector_world = wp as Dictionary
 
+	_safe_log(
+		"INFO",
+		"RIDE",
+		"Sector files (" + _route_id + "): spline=" + ("real" if _is_real_sector else "fallback")
+		+ " srht=" + ("loaded" if not _terrain_grid.is_empty() else "fallback")
+		+ " mask=" + ("loaded" if _terrain_mask_tex != null else "missing")
+		+ " world=" + ("loaded" if not _sector_world.is_empty() else "missing")
+	)
+
+
+func _log_terrain_diagnostics() -> void:
+	if not _terrain_grid.is_empty():
+		var w: int = int(_terrain_grid["width"])
+		var h: int = int(_terrain_grid["height"])
+		var cell: float = float(_terrain_grid["cell_size"])
+		var heights: PackedFloat32Array = _terrain_grid["heights"]
+		var min_y: float = INF
+		var max_y: float = -INF
+		var below_water: int = 0
+		for v in heights:
+			min_y = minf(min_y, v)
+			max_y = maxf(max_y, v)
+			if v <= 0.0:
+				below_water += 1
+		_safe_log(
+			"INFO",
+			"DIAG",
+			"SRHT " + str(w) + "x" + str(h)
+			+ " cell=" + ("%.1f" % cell) + "m"
+			+ " y=[" + ("%.2f" % min_y) + ", " + ("%.2f" % max_y) + "]m"
+			+ " verts_y<=0=" + str(below_water)
+		)
+	else:
+		_safe_log("INFO", "DIAG", "SRHT absent; using terraced Mediterranean procedural coastal profile")
+
+	if _waypoints.size() >= 2 and _total_length_m > 1.0:
+		var fracs: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
+		var parts: PackedStringArray = PackedStringArray()
+		for f in fracs:
+			var d: float = f * _total_length_m
+			var s: Dictionary = _sample_pose(d)
+			var pos := Vector3(float(s["x"]), float(s["y"]), float(s["z"]))
+			var fwd := Vector3(float(s["forward_x"]), 0.0, float(s["forward_z"]))
+			if fwd.length_squared() < 1e-6:
+				fwd = Vector3.FORWARD
+			fwd = fwd.normalized()
+			var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+			var lh: float = _sample_terrain_height_near(pos.x - right.x * 12.0, pos.z - right.z * 12.0, d)
+			var rh: float = _sample_terrain_height_near(pos.x + right.x * 12.0, pos.z + right.z * 12.0, d)
+			parts.append(
+				str(int(round(f * 100.0))) + "%(y=" + ("%.1f" % pos.y)
+				+ " L=" + ("%+.1f" % (lh - pos.y))
+				+ " R=" + ("%+.1f" % (rh - pos.y)) + ")"
+			)
+		_safe_log("INFO", "DIAG", "Corridor +/-12m deltas: " + " ".join(parts))
+
 
 func _load_fallback_profile() -> void:
 	_is_real_sector = false
@@ -484,7 +543,7 @@ func _build_ocean_plane() -> void:
 	_ocean_mesh.name = "MediterraneanOcean"
 	_ocean_mesh.mesh = plane
 	_ocean_mesh.material_override = _ocean_mat
-	_ocean_mesh.position = Vector3(520.0, 0.0, -350.0)
+	_ocean_mesh.position = Vector3(520.0, OCEAN_LEVEL_Y, -350.0)
 	_ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ocean_mesh)
 
@@ -501,19 +560,51 @@ func _build_terrain_mesh() -> void:
 		var ox: float = float(_terrain_grid["origin_x"])
 		var oz: float = float(_terrain_grid["origin_z"])
 		var heights: PackedFloat32Array = _terrain_grid["heights"]
+		var attrs := PackedColorArray()
+		attrs.resize(w * h)
+		for r in range(h):
+			var r_up: int = maxi(0, r - 1)
+			var r_dn: int = mini(h - 1, r + 1)
+			var dz_span: float = maxf(float(r_dn - r_up), 1.0) * cell
+			var gz: float = oz + float(r) * cell
+			for c in range(w):
+				var c_l: int = maxi(0, c - 1)
+				var c_r: int = mini(w - 1, c + 1)
+				var dx_span: float = maxf(float(c_r - c_l), 1.0) * cell
+				var gx: float = ox + float(c) * cell
+				var vy: float = heights[r * w + c]
+				var dist_road: float = _approx_dist_to_road(gx, gz)
+				var shoulder_m: float = 1.0 - _smoothstep01((dist_road - ROAD_HALF_W) / 8.5)
+				var dhx: float = (heights[r * w + c_r] - heights[r * w + c_l]) / dx_span
+				var dhz: float = (heights[r_dn * w + c] - heights[r_up * w + c]) / dz_span
+				var ny: float = 1.0 / sqrt(dhx * dhx + 1.0 + dhz * dhz)
+				var slope_m: float = _smoothstep01(((1.0 - ny) - 0.10) / 0.28)
+				var coast_m: float = 1.0 - _smoothstep01((vy - 0.4) / 4.8)
+				attrs[r * w + c] = Color(shoulder_m, slope_m, coast_m, 1.0)
+
 		for r in range(h - 1):
 			for c in range(w - 1):
-				var p00 := Vector3(ox + float(c) * cell, heights[r * w + c], oz + float(r) * cell)
-				var p10 := Vector3(ox + float(c + 1) * cell, heights[r * w + c + 1], oz + float(r) * cell)
-				var p01 := Vector3(ox + float(c) * cell, heights[(r + 1) * w + c], oz + float(r + 1) * cell)
-				var p11 := Vector3(ox + float(c + 1) * cell, heights[(r + 1) * w + c + 1], oz + float(r + 1) * cell)
-				_emit_terrain_quad(st, p01, p11, p00, p10, 0.0, 0.0)
+				var i00: int = r * w + c
+				var i10: int = r * w + c + 1
+				var i01: int = (r + 1) * w + c
+				var i11: int = (r + 1) * w + c + 1
+				var p00 := Vector3(ox + float(c) * cell, heights[i00], oz + float(r) * cell)
+				var p10 := Vector3(ox + float(c + 1) * cell, heights[i10], oz + float(r) * cell)
+				var p01 := Vector3(ox + float(c) * cell, heights[i01], oz + float(r + 1) * cell)
+				var p11 := Vector3(ox + float(c + 1) * cell, heights[i11], oz + float(r + 1) * cell)
+				_emit_terrain_quad_attr(st, p01, p11, p00, p10, attrs[i01], attrs[i11], attrs[i00], attrs[i10])
 				quads += 1
 	else:
-		# Inner terrain vertices sit strictly below the road deck and shoulder apron (y = -0.45 m)
-		# out to ±4.4 m so zero terrain ever pokes through or z-fights along curves.
-		var left_offsets: Array[float] = [-(ROAD_HALF_W - 1.3), -(ROAD_HALF_W + 0.9), -6.2, -9.2, -13.5, -19.5, -28.0, -42.0, -64.0, -90.0]
-		var right_offsets: Array[float] = [ROAD_HALF_W - 1.3, ROAD_HALF_W + 0.9, 6.2, 9.5, 14.8, 23.0, 34.5, 50.0, 72.0]
+		# Inner terrain vertices sit strictly below the road deck and shoulder apron (y = -0.55 m)
+		# out to ±4.45 m so zero terrain ever pokes through or z-fights along curves.
+		var left_offsets: Array[float] = [
+			-(ROAD_HALF_W - 1.3), -(ROAD_HALF_W + 0.95), -6.2, -9.2, -13.0, -18.0,
+			-24.5, -33.0, -44.0, -58.0, -76.0, -96.0
+		]
+		var right_offsets: Array[float] = [
+			ROAD_HALF_W - 1.3, ROAD_HALF_W + 0.95, 6.4, 9.2, 13.0, 18.0,
+			24.5, 33.0, 44.0, 58.0, 82.0
+		]
 		for i in range(_waypoints.size() - 1):
 			var a: Vector3 = _wp_pos(_waypoints[i])
 			var b: Vector3 = _wp_pos(_waypoints[i + 1])
@@ -529,33 +620,39 @@ func _build_terrain_mesh() -> void:
 			for s_idx in range(left_offsets.size() - 1):
 				var lo0: float = left_offsets[s_idx]
 				var lo1: float = left_offsets[s_idx + 1]
-				var m_outer: float = 0.85 if s_idx == 1 else (1.0 if s_idx == 0 else 0.0)
-				var m_inner: float = 0.0 if s_idx >= 2 else (0.28 if s_idx == 1 else 1.0)
-				_emit_terrain_quad(
-					st,
-					a + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, da), 0.0),
-					a + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, da), 0.0),
-					b + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, db), 0.0),
-					b + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, db), 0.0),
-					m_inner,
-					m_outer
-				)
+				var dy0a: float = _coastal_profile_dy(lo0, da)
+				var dy1a: float = _coastal_profile_dy(lo1, da)
+				var dy0b: float = _coastal_profile_dy(lo0, db)
+				var dy1b: float = _coastal_profile_dy(lo1, db)
+				var p00: Vector3 = a + right * lo1 + Vector3(0.0, dy1a, 0.0)
+				var p10: Vector3 = a + right * lo0 + Vector3(0.0, dy0a, 0.0)
+				var p01: Vector3 = b + right * lo1 + Vector3(0.0, dy1b, 0.0)
+				var p11: Vector3 = b + right * lo0 + Vector3(0.0, dy0b, 0.0)
+				var span: float = maxf(absf(lo1 - lo0), 0.1)
+				var c00: Color = _fallback_attr(lo1, p00.y, absf(dy1a - dy0a) / span)
+				var c10: Color = _fallback_attr(lo0, p10.y, absf(dy1a - dy0a) / span)
+				var c01: Color = _fallback_attr(lo1, p01.y, absf(dy1b - dy0b) / span)
+				var c11: Color = _fallback_attr(lo0, p11.y, absf(dy1b - dy0b) / span)
+				_emit_terrain_quad_attr(st, p00, p10, p01, p11, c00, c10, c01, c11)
 				quads += 1
 
 			for s_idx in range(right_offsets.size() - 1):
 				var ro0: float = right_offsets[s_idx]
 				var ro1: float = right_offsets[s_idx + 1]
-				var m_inner: float = 0.85 if s_idx == 1 else (1.0 if s_idx == 0 else 0.0)
-				var m_outer: float = 0.0 if s_idx >= 2 else (0.28 if s_idx == 1 else 1.0)
-				_emit_terrain_quad(
-					st,
-					a + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, da), 0.0),
-					a + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, da), 0.0),
-					b + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, db), 0.0),
-					b + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, db), 0.0),
-					m_inner,
-					m_outer
-				)
+				var dy0a: float = _coastal_profile_dy(ro0, da)
+				var dy1a: float = _coastal_profile_dy(ro1, da)
+				var dy0b: float = _coastal_profile_dy(ro0, db)
+				var dy1b: float = _coastal_profile_dy(ro1, db)
+				var p00: Vector3 = a + right * ro0 + Vector3(0.0, dy0a, 0.0)
+				var p10: Vector3 = a + right * ro1 + Vector3(0.0, dy1a, 0.0)
+				var p01: Vector3 = b + right * ro0 + Vector3(0.0, dy0b, 0.0)
+				var p11: Vector3 = b + right * ro1 + Vector3(0.0, dy1b, 0.0)
+				var span: float = maxf(absf(ro1 - ro0), 0.1)
+				var c00: Color = _fallback_attr(ro0, p00.y, absf(dy1a - dy0a) / span)
+				var c10: Color = _fallback_attr(ro1, p10.y, absf(dy1a - dy0a) / span)
+				var c01: Color = _fallback_attr(ro0, p01.y, absf(dy1b - dy0b) / span)
+				var c11: Color = _fallback_attr(ro1, p11.y, absf(dy1b - dy0b) / span)
+				_emit_terrain_quad_attr(st, p00, p10, p01, p11, c00, c10, c01, c11)
 				quads += 1
 
 	if quads == 0:
@@ -586,36 +683,94 @@ func _build_terrain_mesh() -> void:
 	add_child(mesh_inst)
 
 
+func _fallback_attr(lat_offset: float, world_y: float, raw_slope: float) -> Color:
+	var dist_edge: float = maxf(0.0, absf(lat_offset) - ROAD_HALF_W)
+	var shoulder_m: float = 1.0 - _smoothstep01(dist_edge / 5.5)
+	var slope_m: float = _smoothstep01((raw_slope - 0.18) / 0.42)
+	var coast_m: float = 1.0 - _smoothstep01((world_y - 0.4) / 4.8)
+	return Color(shoulder_m, slope_m, coast_m, 1.0)
+
+
+func _smoothstep01(x: float) -> float:
+	var t: float = clampf(x, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+func _approx_dist_to_road(wx: float, wz: float) -> float:
+	var n: int = _wp_pos_arr.size()
+	if n < 2:
+		return 999.0
+	var seg_count: int = n - 1
+	var best_coarse_sq: float = INF
+	var best_coarse_i: int = 0
+	var stride: int = maxi(1, seg_count / 40)
+	var ci: int = 0
+	while ci <= seg_count:
+		var cp: Vector3 = _wp_pos_arr[ci]
+		var dx_c: float = wx - cp.x
+		var dz_c: float = wz - cp.z
+		var d_sq_c: float = dx_c * dx_c + dz_c * dz_c
+		if d_sq_c < best_coarse_sq:
+			best_coarse_sq = d_sq_c
+			best_coarse_i = mini(ci, seg_count - 1)
+		ci += stride
+	var lo: int = maxi(0, best_coarse_i - stride)
+	var hi: int = mini(seg_count - 1, best_coarse_i + stride)
+	var best_sq: float = INF
+	for i in range(lo, hi + 1):
+		var a: Vector3 = _wp_pos_arr[i]
+		var b: Vector3 = _wp_pos_arr[i + 1]
+		var ab_x: float = b.x - a.x
+		var ab_z: float = b.z - a.z
+		var len_sq: float = maxf(ab_x * ab_x + ab_z * ab_z, 1e-4)
+		var t: float = clampf(((wx - a.x) * ab_x + (wz - a.z) * ab_z) / len_sq, 0.0, 1.0)
+		var dx: float = wx - (a.x + ab_x * t)
+		var dz: float = wz - (a.z + ab_z * t)
+		best_sq = minf(best_sq, dx * dx + dz * dz)
+	return sqrt(best_sq)
+
+
 func _coastal_profile_dy(lat_offset: float, dist_m: float) -> float:
-	if absf(lat_offset) <= ROAD_HALF_W + 0.92:
-		return -0.45
+	if absf(lat_offset) <= ROAD_HALF_W + 0.96:
+		return -0.55
 	if lat_offset < 0.0:
-		# Smooth organic inland hillside rising into Mediterranean limestone crags without periodic sin(inland) stripes.
-		var inland: float = maxf(0.0, -lat_offset - (ROAD_HALF_W + 0.92))
-		var broad_drift: float = (sin(dist_m * 0.017) * 2.1 + cos(dist_m * 0.0085 + inland * 0.032) * 2.8) * clampf(inland / 18.0, 0.0, 1.0)
-		var base_rise: float = pow(inland * 0.142, 1.21) * 3.85
-		return -0.34 + maxf(0.0, base_rise + broad_drift)
-	# Gentle coastal verge transitioning down into sandy beach & seabed.
-	var sea_out: float = maxf(0.0, lat_offset - (ROAD_HALF_W + 0.92))
-	var verge: float = sin(dist_m * 0.014) * 0.24 * clampf(sea_out / 14.0, 0.0, 1.0)
-	return -0.34 - sea_out * 0.18 - maxf(0.0, (sea_out - 24.0) * 0.13) + verge
+		# Terraced Mediterranean limestone crags with rocky ledges & natural relief along distance.
+		var inland: float = maxf(0.0, -lat_offset - (ROAD_HALF_W + 0.96))
+		var fade_in: float = clampf(inland / 10.0, 0.0, 1.0)
+		var broad_drift: float = (sin(dist_m * 0.017) * 2.8 + cos(dist_m * 0.0085 + inland * 0.032) * 3.4) * fade_in
+		var crag_shelf: float = (sin(inland * 0.23 + dist_m * 0.029) * 1.15 + cos(inland * 0.11 - dist_m * 0.015) * 1.65) * fade_in
+		var base_rise: float = pow(inland * 0.118, 1.16) * 3.4
+		return -0.42 + maxf(0.0, base_rise + broad_drift + crag_shelf)
+	# Multi-tier coastal shelf (rocky verge -> limestone ledge -> cove beach -> seabed drop).
+	var sea_out: float = maxf(0.0, lat_offset - (ROAD_HALF_W + 0.96))
+	var verge_roll: float = (sin(dist_m * 0.014) * 0.34 + cos(dist_m * 0.031 + sea_out * 0.09) * 0.26) * clampf(sea_out / 10.0, 0.0, 1.0)
+	var shelf_drop: float = 0.0
+	if sea_out <= 8.0:
+		shelf_drop = -sea_out * 0.11
+	elif sea_out <= 20.0:
+		shelf_drop = -0.88 - (sea_out - 8.0) * 0.22
+	else:
+		shelf_drop = -3.52 - (sea_out - 20.0) * 0.19
+	return -0.58 + shelf_drop + verge_roll
 
 
-func _emit_terrain_quad(
+func _emit_terrain_quad_attr(
 	st: SurfaceTool,
 	p00: Vector3,
 	p10: Vector3,
 	p01: Vector3,
 	p11: Vector3,
-	mask_left: float,
-	mask_right: float
+	c00: Color,
+	c10: Color,
+	c01: Color,
+	c11: Color
 ) -> void:
 	# Clockwise front-face winding in Godot right-handed coords yields +Y outward normals
 	# when p00=near-left, p10=near-right, p01=far-left, p11=far-right.
 	var verts: Array[Vector3] = [p00, p01, p11, p00, p11, p10]
-	var masks: Array[float] = [mask_left, mask_left, mask_right, mask_left, mask_right, mask_right]
+	var cols: Array[Color] = [c00, c01, c11, c00, c11, c10]
 	for idx in range(verts.size()):
-		st.set_color(Color(masks[idx], 0.0, 0.0, 1.0))
+		st.set_color(cols[idx])
 		st.add_vertex(verts[idx])
 
 
@@ -635,7 +790,6 @@ func _build_road_ribbon() -> void:
 	var gravel_top := Color("#9A8E7A")
 	var gravel_outer := Color("#786D5B")
 	var skirt_dark := Color("#5B5346")
-	var skirt_drop := Vector3(0.0, -2.0, 0.0)
 
 	for i in range(_waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(_waypoints[i])
@@ -655,29 +809,45 @@ func _build_road_ribbon() -> void:
 		if int(floor(dist_a / 12.0)) % 2 == 0:
 			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
 
-		# Continuous shoulder apron starts tucked under the asphalt edge (-0.04m) and slopes
-		# past both walls/guardrails (-0.58m), anchored by a vertical -2.0m downward skirt ribbon
-		# along both outer edges so terrain seams or blue ocean triangles never peek through.
+		# Continuous shoulder apron + deep dynamic downward skirts anchored well below coarse DEM cells
+		# (-5.0 m minimum or terrain_h - 1.5 m) so ocean/sky planes never peek beneath road edges.
 		var under_off: float = ROAD_HALF_W - 0.14
 		var edge_off: float = ROAD_HALF_W + 0.08
 		var mid_off: float = ROAD_HALF_W + 1.12
 		var out_off: float = ROAD_HALF_W + 2.65
 		var y_under := Vector3(0.0, -0.04, 0.0)
-		var y_edge := Vector3(0.0, -0.012, 0.0)
-		var y_mid := Vector3(0.0, -0.07, 0.0)
+		var y_edge := Vector3(0.0, -0.015, 0.0)
+		var y_mid := Vector3(0.0, -0.08, 0.0)
 		var y_out := Vector3(0.0, -0.58, 0.0)
-		# Left inland apron + downward skirt (outward normal points -right)
+		var la_t: float = _sample_terrain_height_near(a.x - right.x * out_off, a.z - right.z * out_off, dist_a)
+		var ra_t: float = _sample_terrain_height_near(a.x + right.x * out_off, a.z + right.z * out_off, dist_a)
+		var dist_b: float = float(_waypoints[i + 1].get("distance_m", dist_a))
+		var lb_t: float = _sample_terrain_height_near(b.x - right.x * out_off, b.z - right.z * out_off, dist_b)
+		var rb_t: float = _sample_terrain_height_near(b.x + right.x * out_off, b.z + right.z * out_off, dist_b)
+		var la_drop_y: float = minf(a.y - 5.0, la_t - 1.5) if la_t > -9000.0 else (a.y - 5.0)
+		var lb_drop_y: float = minf(b.y - 5.0, lb_t - 1.5) if lb_t > -9000.0 else (b.y - 5.0)
+		var ra_drop_y: float = minf(a.y - 5.0, ra_t - 1.5) if ra_t > -9000.0 else (a.y - 5.0)
+		var rb_drop_y: float = minf(b.y - 5.0, rb_t - 1.5) if rb_t > -9000.0 else (b.y - 5.0)
+		var a_l_edge_bot := Vector3(a.x - right.x * edge_off, la_drop_y, a.z - right.z * edge_off)
+		var b_l_edge_bot := Vector3(b.x - right.x * edge_off, lb_drop_y, b.z - right.z * edge_off)
+		var a_l_out_bot := Vector3(a.x - right.x * out_off, la_drop_y, a.z - right.z * out_off)
+		var b_l_out_bot := Vector3(b.x - right.x * out_off, lb_drop_y, b.z - right.z * out_off)
+		var a_r_edge_bot := Vector3(a.x + right.x * edge_off, ra_drop_y, a.z + right.z * edge_off)
+		var b_r_edge_bot := Vector3(b.x + right.x * edge_off, rb_drop_y, b.z + right.z * edge_off)
+		var a_r_out_bot := Vector3(a.x + right.x * out_off, ra_drop_y, a.z + right.z * out_off)
+		var b_r_out_bot := Vector3(b.x + right.x * out_off, rb_drop_y, b.z + right.z * out_off)
+		# Left inland apron + deep downward skirt (outward normal points -right)
 		_emit_colored_quad(shoulder_st, a - right * edge_off + y_edge, a - right * under_off + y_under, b - right * edge_off + y_edge, b - right * under_off + y_under, gravel_top)
 		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * edge_off + y_edge, b - right * mid_off + y_mid, b - right * edge_off + y_edge, gravel_top)
 		_emit_colored_quad(shoulder_st, a - right * out_off + y_out, a - right * mid_off + y_mid, b - right * out_off + y_out, b - right * mid_off + y_mid, gravel_outer)
-		_emit_colored_quad_oriented(shoulder_st, a - right * edge_off + skirt_drop, b - right * edge_off + skirt_drop, a - right * edge_off + y_edge, b - right * edge_off + y_edge, -right, skirt_dark)
-		_emit_colored_quad_oriented(shoulder_st, a - right * out_off + skirt_drop, b - right * out_off + skirt_drop, a - right * out_off + y_out, b - right * out_off + y_out, -right, skirt_dark)
-		# Right coastal apron + downward skirt (outward normal points +right)
+		_emit_colored_quad_oriented(shoulder_st, a_l_edge_bot, b_l_edge_bot, a - right * edge_off + y_edge, b - right * edge_off + y_edge, -right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a_l_out_bot, b_l_out_bot, a - right * out_off + y_out, b - right * out_off + y_out, -right, skirt_dark)
+		# Right coastal apron + deep downward skirt (outward normal points +right)
 		_emit_colored_quad(shoulder_st, a + right * under_off + y_under, a + right * edge_off + y_edge, b + right * under_off + y_under, b + right * edge_off + y_edge, gravel_top)
 		_emit_colored_quad(shoulder_st, a + right * edge_off + y_edge, a + right * mid_off + y_mid, b + right * edge_off + y_edge, b + right * mid_off + y_mid, gravel_top)
 		_emit_colored_quad(shoulder_st, a + right * mid_off + y_mid, a + right * out_off + y_out, b + right * mid_off + y_mid, b + right * out_off + y_out, gravel_outer)
-		_emit_colored_quad_oriented(shoulder_st, a + right * edge_off + skirt_drop, b + right * edge_off + skirt_drop, a + right * edge_off + y_edge, b + right * edge_off + y_edge, right, skirt_dark)
-		_emit_colored_quad_oriented(shoulder_st, a + right * out_off + skirt_drop, b + right * out_off + skirt_drop, a + right * out_off + y_out, b + right * out_off + y_out, right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a_r_edge_bot, b_r_edge_bot, a + right * edge_off + y_edge, b + right * edge_off + y_edge, right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a_r_out_bot, b_r_out_bot, a + right * out_off + y_out, b + right * out_off + y_out, right, skirt_dark)
 
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
@@ -882,7 +1052,7 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	_cyclist.apply_telemetry(snapshot, delta)
 
 	if _ocean_mesh != null:
-		_ocean_mesh.position = Vector3(pos.x + 560.0, 0.0, pos.z - 220.0)
+		_ocean_mesh.position = Vector3(pos.x + 560.0, OCEAN_LEVEL_Y, pos.z - 220.0)
 	if _ocean_mat != null:
 		_ocean_mat.set_shader_parameter("coast_x_ref", pos.x + 26.0)
 
@@ -953,13 +1123,21 @@ func _sample_terrain_height_near(x: float, z: float, dist_hint_m: float) -> floa
 	if not _terrain_grid.is_empty():
 		var w: int = int(_terrain_grid["width"])
 		var h: int = int(_terrain_grid["height"])
-		var cell: float = float(_terrain_grid["cell_size"])
+		var cell: float = maxf(float(_terrain_grid["cell_size"]), 1e-4)
 		var ox: float = float(_terrain_grid["origin_x"])
 		var oz: float = float(_terrain_grid["origin_z"])
 		var heights: PackedFloat32Array = _terrain_grid["heights"]
-		var col: int = clampi(int(round((x - ox) / cell)), 0, w - 1)
-		var row: int = clampi(int(round((z - oz) / cell)), 0, h - 1)
-		return heights[row * w + col]
+		var fx: float = clampf((x - ox) / cell, 0.0, float(w - 1))
+		var fz: float = clampf((z - oz) / cell, 0.0, float(h - 1))
+		var c0: int = mini(int(floor(fx)), maxi(0, w - 2))
+		var r0: int = mini(int(floor(fz)), maxi(0, h - 2))
+		var tx: float = fx - float(c0)
+		var tz: float = fz - float(r0)
+		var h00: float = heights[r0 * w + c0]
+		var h10: float = heights[r0 * w + c0 + 1]
+		var h01: float = heights[(r0 + 1) * w + c0]
+		var h11: float = heights[(r0 + 1) * w + c0 + 1]
+		return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 	var n: int = _wp_pos_arr.size()
 	if n < 2:
 		return -9999.0

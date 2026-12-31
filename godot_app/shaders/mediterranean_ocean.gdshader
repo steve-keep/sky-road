@@ -5,7 +5,8 @@ render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_sch
 // Uses depth_draw_never so underwater sand/seabed stays visible along the shallow band with
 // smooth turquoise->cobalt depth transition and animated shoreline foam.
 
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
+// Use nearest/no-repeat on depth texture to avoid mipmap bleeding across cliff silhouettes on Mobile Vulkan.
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 
 uniform vec4 shallow_color : source_color = vec4(0.086, 0.663, 0.714, 1.0);
 uniform vec4 mid_color : source_color = vec4(0.059, 0.416, 0.635, 1.0);
@@ -13,7 +14,7 @@ uniform vec4 deep_color : source_color = vec4(0.039, 0.239, 0.451, 1.0);
 uniform vec4 foam_color : source_color = vec4(0.84, 0.91, 0.94, 1.0);
 uniform float wave_speed : hint_range(0.05, 1.5) = 0.36;
 uniform float wave_scale : hint_range(0.005, 0.25) = 0.048;
-uniform float wave_height : hint_range(0.0, 0.6) = 0.12;
+uniform float wave_height : hint_range(0.0, 0.6) = 0.08;
 uniform float max_depth_m : hint_range(2.0, 40.0) = 12.0;
 uniform float foam_depth_m : hint_range(0.15, 3.0) = 1.15;
 uniform float coast_x_ref : hint_range(-1000.0, 1000.0) = 28.0;
@@ -60,6 +61,8 @@ void fragment() {
 	float water_depth = fallback_depth_t * max_depth_m;
 
 	// Godot 4.3+ Vulkan reverse-Z depth reconstruction using INV_PROJECTION_MATRIX.
+	float has_depth = 0.0;
+	float behind_terrain = 0.0;
 	float raw_depth = texture(depth_tex, SCREEN_UV).r;
 	if (raw_depth > 0.0001 && raw_depth < 0.9999) {
 		vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth);
@@ -69,8 +72,11 @@ void fragment() {
 			float scene_dist = -view_pos.z;
 			float frag_dist = -VERTEX.z;
 			float measured = scene_dist - frag_dist;
-			if (measured >= 0.0 && measured < 250.0) {
+			if (measured < 0.0) {
+				behind_terrain = 1.0;
+			} else if (measured < 250.0) {
 				water_depth = measured;
+				has_depth = 1.0;
 			}
 		}
 	}
@@ -84,10 +90,11 @@ void fragment() {
 	base_col = mix(base_col, vec3(0.24, 0.53, 0.78), fresnel * 0.16);
 
 	// Animated shoreline foam driven by real reverse-Z water depth + delicate open-water crests.
-	float shore_band = 1.0 - smoothstep(0.0, max(foam_depth_m, 0.2), water_depth);
+	float edge_fade = mix(1.0, smoothstep(0.04, 0.35, water_depth), has_depth) * (1.0 - behind_terrain);
+	float shore_band = (1.0 - smoothstep(0.05, max(foam_depth_m, 0.25), water_depth)) * edge_fade;
 	float foam_pulse = sin(water_depth * 6.5 - t * 3.1 + ripple * 4.5) * 0.5 + 0.5;
 	float shore_foam = smoothstep(0.45, 0.86, shore_band * 1.08 + foam_pulse * shore_band * 0.38);
-	float crest_foam = smoothstep(0.84, 0.95, ripple) * (1.0 - depth_t * 0.4) * 0.20;
+	float crest_foam = smoothstep(0.84, 0.95, ripple) * (1.0 - depth_t * 0.4) * 0.20 * (1.0 - behind_terrain);
 	float foam = clamp(max(shore_foam, crest_foam), 0.0, 1.0);
 
 	ALBEDO = mix(base_col, foam_color.rgb, foam * 0.72);
@@ -96,7 +103,7 @@ void fragment() {
 	NORMAL = normalize(mix(NORMAL, wave_n_view, 0.38));
 	ROUGHNESS = mix(0.28, 0.72, foam);
 	SPECULAR = 0.30;
-	// Softly feather shoreline alpha into wet sand while keeping deep water rich & opaque.
-	float base_alpha = mix(0.38, 0.94, smoothstep(0.0, 0.22, depth_t));
-	ALPHA = clamp(max(base_alpha, foam * 0.86), 0.0, 1.0);
+	// Softly feather shoreline alpha to 0 at intersection to prevent cyan strips along rock/roads.
+	float base_alpha = mix(0.32, 0.94, smoothstep(0.02, 0.24, depth_t)) * edge_fade;
+	ALPHA = clamp(max(base_alpha, foam * 0.84 * edge_fade), 0.0, 1.0);
 }

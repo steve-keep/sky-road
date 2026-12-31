@@ -59,12 +59,14 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		var left_is_inland: bool = (left_h > mid.y - 0.5) or (left_h < -9000.0)
 		var right_is_dropoff: bool = (right_h < mid.y - 0.25) or (right_h < -9000.0)
 
-		# Left flank: continuous coursed dry-stone retaining wall seated into the gravel apron.
+		# Left flank: continuous coursed dry-stone retaining wall seated deeply below coarse DEM edges.
 		var w_off: float = ROAD_HALF_W + 0.58
 		var w_thick: float = 0.86
-		var w_h: float = 1.48 if left_is_inland else 0.96
-		var la0: Vector3 = a - right * w_off + Vector3(0.0, -0.58, 0.0)
-		var lb0: Vector3 = b - right * w_off + Vector3(0.0, -0.58, 0.0)
+		var w_sink: float = 1.80
+		var w_vis_h: float = 0.90 if left_is_inland else 0.38
+		var w_h: float = w_vis_h + w_sink
+		var la0: Vector3 = a - right * w_off + Vector3(0.0, -w_sink, 0.0)
+		var lb0: Vector3 = b - right * w_off + Vector3(0.0, -w_sink, 0.0)
 		var tone_flip: bool = (i % 2 == 0)
 		var low_c: Color = wall_course_b if tone_flip else wall_course_a
 		var high_c: Color = wall_course_a if tone_flip else wall_course_b
@@ -87,17 +89,18 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 
 		# Buttress pilasters spaced rhythmically along the retaining wall for architectural silhouette.
 		if dist_accum + seg_len >= next_pilaster_d:
-			var pil_pos: Vector3 = mid - right * (ROAD_HALF_W + 0.52) + Vector3(0.0, w_h * 0.5 - 0.52, 0.0)
-			var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_h + 0.24, 0.72))
+			var pil_pos: Vector3 = mid - right * (ROAD_HALF_W + 0.52) + Vector3(0.0, w_vis_h * 0.5 - 0.58, 0.0)
+			var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_vis_h + 1.44, 0.72))
 			pilaster_transforms.append(Transform3D(pil_basis, pil_pos))
 			next_pilaster_d = dist_accum + seg_len + 24.0
 
-		# Right coastal flank: continuous low stone curb plinth + rhythmic stone parapet piers +
-		# double-rail warm timber guardrails (eliminates floating disconnected parapet slabs).
+		# Right coastal flank: continuous deep-skirted stone curb plinth + stone parapet piers +
+		# double-rail warm timber guardrails (eliminates floating slabs & blue underside slivers).
 		if right_is_dropoff:
 			var curb_off: float = ROAD_HALF_W + 0.34
-			var ra0: Vector3 = a + right * curb_off + Vector3(0.0, -0.54, 0.0)
-			var rb0: Vector3 = b + right * curb_off + Vector3(0.0, -0.54, 0.0)
+			var curb_sink: float = 1.80
+			var ra0: Vector3 = a + right * curb_off + Vector3(0.0, -curb_sink, 0.0)
+			var rb0: Vector3 = b + right * curb_off + Vector3(0.0, -curb_sink, 0.0)
 			_emit_coursed_wall_segment(
 				stone_st,
 				cap_st,
@@ -106,7 +109,7 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 				right,
 				-right,
 				0.58,
-				0.78,
+				0.24 + curb_sink,
 				wall_course_b,
 				wall_course_a,
 				wall_shadow,
