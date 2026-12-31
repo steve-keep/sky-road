@@ -1,11 +1,12 @@
 extends Node3D
 class_name FoliageScatter
 
-# Deterministic, sector-seeded GPU-instanced Mediterranean foliage scatter (US-3.2, ADR-004).
-# Uses MultiMeshInstance3D + vertex wind-sway shader with strict road-clearance masks
-# so zero foliage spawns inside the asphalt corridor or clips through road walls.
+# Deterministic, sector-seeded GPU-instanced Mediterranean foliage & boulder scatter (US-3.2, ADR-004).
+# Enforces strict road-wall clearance, slope clamping, and 4-corner footprint height verification
+# so zero trees, shrubs, or limestone boulders float on steep cliff faces or clip through asphalt.
 
-const ROAD_CLEARANCE_M: float = 6.7
+const ROAD_CLEARANCE_M: float = 7.2
+const TREE_CLEARANCE_M: float = 9.0
 const WIND_SHADER_PATH: String = "res://shaders/foliage_wind.gdshader"
 
 
@@ -20,14 +21,19 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 	var olive_c: Array[Color] = []
 	var pine_xf: Array[Transform3D] = []
 	var pine_c: Array[Color] = []
+	var cypress_xf: Array[Transform3D] = []
+	var cypress_c: Array[Color] = []
 	var palm_xf: Array[Transform3D] = []
 	var palm_c: Array[Color] = []
+	var scrub_xf: Array[Transform3D] = []
+	var scrub_c: Array[Color] = []
+	var boulder_xf: Array[Transform3D] = []
 	var grass_xf: Array[Transform3D] = []
 	var grass_c: Array[Color] = []
 	var poppy_xf: Array[Transform3D] = []
 	var poppy_c: Array[Color] = []
 
-	var d: float = 8.0
+	var d: float = 10.0
 	while d < total_length_m:
 		var s: Dictionary = sample_fn.call(d)
 		var pos := Vector3(float(s.get("x", 0.0)), float(s.get("y", 0.0)), float(s.get("z", 0.0)))
@@ -37,67 +43,130 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 		fwd = fwd.normalized()
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 
-		# Scatter olive trees, stone pines, palms, grass tufts & red poppies on both flanks.
-		for attempt in range(4):
+		for attempt in range(5):
 			var side: float = -1.0 if (attempt < 2) else 1.0
-			var dist_out: float = rng.randf_range(ROAD_CLEARANCE_M, 42.0)
-			var jitter_fwd: float = rng.randf_range(-6.0, 6.0)
+			var dist_out: float = rng.randf_range(ROAD_CLEARANCE_M, 40.0)
+			var jitter_fwd: float = rng.randf_range(-5.5, 5.5)
 			var wx: float = pos.x + right.x * (side * dist_out) + fwd.x * jitter_fwd
 			var wz: float = pos.z + right.z * (side * dist_out) + fwd.z * jitter_fwd
-			var wy: float = float(terrain_fn.call(wx, wz))
-			if wy < 0.8 or wy < -9000.0:
-				continue
-
-			# Keep off sheer vertical cliff rock.
-			var h_dx: float = float(terrain_fn.call(wx + 2.0, wz)) - wy
-			var h_dz: float = float(terrain_fn.call(wx, wz + 2.0)) - wy
-			var slope_mag: float = sqrt(h_dx * h_dx + h_dz * h_dz) * 0.5
-			if slope_mag > 0.72:
+			var wy: float = float(terrain_fn.call(wx, wz, d))
+			if wy < 1.1 or wy < -9000.0:
 				continue
 
 			var yaw: float = rng.randf_range(0.0, TAU)
 			var phase: float = rng.randf()
 			var roll: float = rng.randf()
 
-			if side > 0.0 and wy < 9.5 and roll < 0.20:
-				var sc: float = rng.randf_range(0.85, 1.32)
-				palm_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.15, wz)))
-				palm_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif side < 0.0 and roll < 0.28:
-				var sc: float = rng.randf_range(0.90, 1.55)
-				pine_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.2, wz)))
-				pine_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif roll < 0.52 and dist_out > ROAD_CLEARANCE_M + 1.5:
-				var sc: float = rng.randf_range(0.82, 1.28)
-				olive_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.15, wz)))
-				olive_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif roll < 0.84:
-				var sc: float = rng.randf_range(0.75, 1.35)
-				grass_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.05, wz)))
-				grass_c.append(Color(phase, 0.0, 0.0, 1.0))
+			if side > 0.0 and wy < 8.5 and dist_out >= TREE_CLEARANCE_M and roll < 0.16:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.34 and float(fp["drop"]) <= 0.85:
+					var sc: float = rng.randf_range(0.86, 1.28)
+					var seat_y: float = float(fp["min_y"]) - 0.34
+					palm_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					palm_c.append(Color(phase, 0.0, 0.0, 1.0))
+			elif side < 0.0 and dist_out >= TREE_CLEARANCE_M and roll < 0.20:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.65, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 1.05:
+					var sc: float = rng.randf_range(0.88, 1.42)
+					var seat_y: float = float(fp["min_y"]) - 0.38
+					pine_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					pine_c.append(Color(phase, 0.0, 0.0, 1.0))
+			elif dist_out >= TREE_CLEARANCE_M and roll < 0.30:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.38 and float(fp["drop"]) <= 0.78:
+					var sc: float = rng.randf_range(0.86, 1.34)
+					var seat_y: float = float(fp["min_y"]) - 0.32
+					cypress_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					cypress_c.append(Color(phase, 0.0, 0.0, 1.0))
+			elif dist_out >= TREE_CLEARANCE_M + 0.8 and roll < 0.48:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.55, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 0.95:
+					var sc: float = rng.randf_range(0.82, 1.24)
+					var seat_y: float = float(fp["min_y"]) - 0.34
+					olive_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					olive_c.append(Color(phase, 0.0, 0.0, 1.0))
+			elif roll < 0.62:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.44 and float(fp["drop"]) <= 0.72:
+					var sc: float = rng.randf_range(0.76, 1.38)
+					var seat_y: float = float(fp["min_y"]) - 0.32
+					var tilt_x: float = rng.randf_range(-0.14, 0.14)
+					var tilt_z: float = rng.randf_range(-0.14, 0.14)
+					var b: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt_x) * Basis(Vector3.BACK, tilt_z)
+					boulder_xf.append(Transform3D(b.scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+			elif roll < 0.78:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.85, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.48 and float(fp["drop"]) <= 0.70:
+					var sc: float = rng.randf_range(0.78, 1.32)
+					var seat_y: float = float(fp["min_y"]) - 0.12
+					scrub_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					scrub_c.append(Color(phase, 0.0, 0.0, 1.0))
+			elif roll < 0.92:
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.55, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.50:
+					var sc: float = rng.randf_range(0.75, 1.30)
+					var seat_y: float = float(fp["min_y"]) - 0.08
+					grass_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					grass_c.append(Color(phase, 0.0, 0.0, 1.0))
 			elif dist_out < 16.0:
-				var sc: float = rng.randf_range(0.8, 1.3)
-				poppy_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.02, wz)))
-				poppy_c.append(Color(phase, 0.0, 0.0, 1.0))
+				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.45, d, wy)
+				if bool(fp["valid"]) and float(fp["slope"]) <= 0.46:
+					var sc: float = rng.randf_range(0.80, 1.25)
+					var seat_y: float = float(fp["min_y"]) - 0.06
+					poppy_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+					poppy_c.append(Color(phase, 0.0, 0.0, 1.0))
 
-		d += 14.0
+		d += 12.5 if d < 900.0 else 22.0
 
 	var wind_shader: Shader = preload(WIND_SHADER_PATH)
 	if not olive_xf.is_empty():
-		var m := _build_tree_mesh(0.32, 2.3, Color("#735A43"), 1.65, 1.25, Color("#6E875E"), 2.55)
-		add_child(_make_instanced("OliveTrees", m, _wind_mat(wind_shader, 0.06, 1.2), olive_xf, olive_c))
+		var m: ArrayMesh = _build_olive_mesh()
+		add_child(_make_instanced("OliveTrees", m, _wind_mat(wind_shader, 0.05, 1.15), olive_xf, olive_c))
 	if not pine_xf.is_empty():
-		var m := _build_tree_mesh(0.28, 4.6, Color("#7D533C"), 2.45, 1.15, Color("#4E7246"), 4.95)
-		add_child(_make_instanced("MediterraneanPines", m, _wind_mat(wind_shader, 0.09, 1.0), pine_xf, pine_c))
+		var m: ArrayMesh = _build_pine_mesh()
+		add_child(_make_instanced("MediterraneanPines", m, _wind_mat(wind_shader, 0.07, 0.95), pine_xf, pine_c))
+	if not cypress_xf.is_empty():
+		var m: ArrayMesh = _build_cypress_mesh()
+		add_child(_make_instanced("MallorcaCypress", m, _wind_mat(wind_shader, 0.06, 1.05), cypress_xf, cypress_c))
 	if not palm_xf.is_empty():
-		var m := _build_palm_mesh()
-		add_child(_make_instanced("CoastalPalms", m, _wind_mat(wind_shader, 0.14, 1.55), palm_xf, palm_c))
+		var m: ArrayMesh = _build_palm_mesh()
+		add_child(_make_instanced("CoastalPalms", m, _wind_mat(wind_shader, 0.13, 1.45), palm_xf, palm_c))
+	if not scrub_xf.is_empty():
+		var m: ArrayMesh = _build_scrub_bush_mesh()
+		add_child(_make_instanced("MaquisScrubBushes", m, _wind_mat(wind_shader, 0.05, 1.8), scrub_xf, scrub_c))
+	if not boulder_xf.is_empty():
+		var rock_mat := StandardMaterial3D.new()
+		rock_mat.vertex_color_use_as_albedo = true
+		rock_mat.vertex_color_is_srgb = true
+		rock_mat.roughness = 0.88
+		add_child(_make_static_instanced("CoastalBoulders", _build_boulder_mesh(), rock_mat, boulder_xf))
 	if not grass_xf.is_empty():
-		var m := _build_tuft_mesh(Color("#B9AA6A"), 0.55, 0.58)
-		add_child(_make_instanced("CoastalGrassTufts", m, _wind_mat(wind_shader, 0.12, 2.2), grass_xf, grass_c))
+		var m: ArrayMesh = _build_tuft_mesh(Color("#B2A15F"), 0.52, 0.56)
+		add_child(_make_instanced("CoastalGrassTufts", m, _wind_mat(wind_shader, 0.10, 2.2), grass_xf, grass_c))
 	if not poppy_xf.is_empty():
-		var m := _build_poppy_patch_mesh()
-		add_child(_make_instanced("MallorcaPoppies", m, _wind_mat(wind_shader, 0.14, 2.4), poppy_xf, poppy_c))
+		var m: ArrayMesh = _build_poppy_patch_mesh()
+		add_child(_make_instanced("MallorcaPoppies", m, _wind_mat(wind_shader, 0.12, 2.4), poppy_xf, poppy_c))
+
+
+func _sample_footprint(terrain_fn: Callable, wx: float, wz: float, radius: float, dist_hint_m: float, hc: float) -> Dictionary:
+	var hpx: float = float(terrain_fn.call(wx + radius, wz, dist_hint_m))
+	var hnx: float = float(terrain_fn.call(wx - radius, wz, dist_hint_m))
+	var hpz: float = float(terrain_fn.call(wx, wz + radius, dist_hint_m))
+	var hnz: float = float(terrain_fn.call(wx, wz - radius, dist_hint_m))
+	if hpx < -9000.0 or hnx < -9000.0 or hpz < -9000.0 or hnz < -9000.0:
+		return {"valid": false, "min_y": hc, "max_y": hc, "drop": 99.0, "slope": 99.0}
+	var min_y: float = minf(hc, minf(minf(hpx, hnx), minf(hpz, hnz)))
+	var max_y: float = maxf(hc, maxf(maxf(hpx, hnx), maxf(hpz, hnz)))
+	var inv_span: float = 0.5 / maxf(radius, 0.1)
+	var dx: float = (hpx - hnx) * inv_span
+	var dz: float = (hpz - hnz) * inv_span
+	return {
+		"valid": min_y >= 0.65,
+		"min_y": min_y,
+		"max_y": max_y,
+		"drop": max_y - min_y,
+		"slope": sqrt(dx * dx + dz * dz),
+	}
 
 
 func _wind_mat(shader: Shader, sway: float, speed: float) -> ShaderMaterial:
@@ -130,35 +199,132 @@ func _make_instanced(
 	return mmi
 
 
-func _build_tree_mesh(
-	trunk_r: float,
-	trunk_h: float,
-	trunk_col: Color,
-	crown_r: float,
-	crown_squash_y: float,
-	crown_col: Color,
-	crown_y: float
-) -> ArrayMesh:
+func _make_static_instanced(
+	node_name: String,
+	mesh: ArrayMesh,
+	mat: Material,
+	transforms: Array[Transform3D]
+) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	return mmi
+
+
+func _build_olive_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark := Color("#6D5540")
+	var leaf_mid := Color("#5D764F")
+	var leaf_lit := Color("#748E63")
+	var leaf_dark := Color("#465D3B")
+
+	# Slightly leaning gnarled trunk + 2 forked limbs.
+	var base_trunk := CylinderMesh.new()
+	base_trunk.top_radius = 0.20
+	base_trunk.bottom_radius = 0.34
+	base_trunk.height = 1.9
+	base_trunk.radial_segments = 6
+	_append_mesh(st, base_trunk, Transform3D(Basis(Vector3.BACK, 0.08), Vector3(0.08, 0.90, 0.0)), bark)
+
+	var limb := CylinderMesh.new()
+	limb.top_radius = 0.11
+	limb.bottom_radius = 0.17
+	limb.height = 1.25
+	limb.radial_segments = 5
+	_append_mesh(st, limb, Transform3D(Basis(Vector3.BACK, -0.46), Vector3(-0.34, 2.05, 0.12)), bark)
+	_append_mesh(st, limb, Transform3D(Basis(Vector3.RIGHT, 0.42) * Basis(Vector3.BACK, 0.32), Vector3(0.32, 2.00, -0.22)), bark)
+
+	# Asymmetric multi-part olive canopy clusters (no centered mushroom cap).
+	var puff := SphereMesh.new()
+	puff.radius = 1.0
+	puff.height = 1.65
+	puff.radial_segments = 8
+	puff.rings = 4
+	_append_mesh(st, puff, Transform3D(Basis(Vector3.UP, 0.4).scaled(Vector3(1.15, 0.72, 1.05)), Vector3(-0.62, 2.75, 0.28)), leaf_mid)
+	_append_mesh(st, puff, Transform3D(Basis(Vector3.UP, 1.2).scaled(Vector3(1.05, 0.68, 0.95)), Vector3(0.68, 2.55, -0.35)), leaf_lit)
+	_append_mesh(st, puff, Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3(0.88, 0.64, 0.92)), Vector3(0.08, 3.12, 0.15)), leaf_lit)
+	_append_mesh(st, puff, Transform3D(Basis(Vector3.UP, 0.9).scaled(Vector3(0.78, 0.54, 0.72)), Vector3(0.18, 2.38, 0.72)), leaf_dark)
+	_append_mesh(st, puff, Transform3D(Basis(Vector3.UP, 1.9).scaled(Vector3(0.74, 0.52, 0.68)), Vector3(-0.38, 2.42, -0.68)), leaf_dark)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_pine_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark := Color("#784E37")
+	var leaf_mid := Color("#3F6339")
+	var leaf_lit := Color("#547B49")
+	var leaf_dark := Color("#2F4C2B")
+
+	# Taller tapered Mediterranean stone pine trunk + spreading fork limbs.
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.22
+	trunk.bottom_radius = 0.36
+	trunk.height = 4.6
+	trunk.radial_segments = 7
+	_append_mesh(st, trunk, Transform3D(Basis(Vector3.BACK, -0.06), Vector3(-0.10, 2.25, 0.0)), bark)
+
+	var fork := CylinderMesh.new()
+	fork.top_radius = 0.12
+	fork.bottom_radius = 0.18
+	fork.height = 1.6
+	fork.radial_segments = 5
+	_append_mesh(st, fork, Transform3D(Basis(Vector3.BACK, 0.45), Vector3(0.32, 4.35, 0.08)), bark)
+	_append_mesh(st, fork, Transform3D(Basis(Vector3.BACK, -0.52) * Basis(Vector3.RIGHT, 0.24), Vector3(-0.56, 4.30, -0.22)), bark)
+
+	# Broad layered umbrella-pine canopy silhouette.
+	var slab := SphereMesh.new()
+	slab.radius = 1.35
+	slab.height = 1.55
+	slab.radial_segments = 9
+	slab.rings = 4
+	_append_mesh(st, slab, Transform3D(Basis.IDENTITY.scaled(Vector3(1.25, 0.54, 1.15)), Vector3(0.0, 5.25, 0.0)), leaf_mid)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 0.7).scaled(Vector3(1.05, 0.48, 0.90)), Vector3(0.95, 4.92, 0.32)), leaf_lit)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 1.9).scaled(Vector3(0.98, 0.46, 0.88)), Vector3(-1.02, 4.88, -0.26)), leaf_dark)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 2.6).scaled(Vector3(0.84, 0.50, 0.80)), Vector3(0.18, 5.72, -0.18)), leaf_lit)
+	_append_mesh(st, slab, Transform3D(Basis(Vector3.UP, 0.3).scaled(Vector3(0.76, 0.42, 0.72)), Vector3(-0.28, 4.76, 0.82)), leaf_dark)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_cypress_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark := Color("#5F4733")
+	var dark := Color("#2C472B")
+	var mid := Color("#3B5D38")
 
 	var trunk := CylinderMesh.new()
-	trunk.top_radius = trunk_r * 0.65
-	trunk.bottom_radius = trunk_r
-	trunk.height = trunk_h
+	trunk.top_radius = 0.14
+	trunk.bottom_radius = 0.22
+	trunk.height = 1.2
 	trunk.radial_segments = 6
-	_append_mesh(st, trunk, Transform3D(Basis.IDENTITY, Vector3(0.0, trunk_h * 0.5, 0.0)), trunk_col)
+	_append_mesh(st, trunk, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.55, 0.0)), bark)
 
-	# Stylized rounded canopy trio for soft Fortnite-adjacent silhouette.
-	var puff := SphereMesh.new()
-	puff.radius = crown_r
-	puff.height = crown_r * 2.0
-	puff.radial_segments = 10
-	puff.rings = 5
-	var squash := Vector3(1.0, crown_squash_y / crown_r, 1.0)
-	_append_mesh(st, puff, Transform3D(Basis.IDENTITY.scaled(squash), Vector3(0.0, crown_y, 0.0)), crown_col)
-	_append_mesh(st, puff, Transform3D(Basis.IDENTITY.scaled(squash * 0.72), Vector3(crown_r * 0.55, crown_y - 0.25, 0.25)), crown_col.lightened(0.08))
-	_append_mesh(st, puff, Transform3D(Basis.IDENTITY.scaled(squash * 0.68), Vector3(-crown_r * 0.48, crown_y - 0.18, -0.32)), crown_col.darkened(0.06))
+	var tier := CylinderMesh.new()
+	tier.top_radius = 0.48
+	tier.bottom_radius = 0.88
+	tier.height = 2.6
+	tier.radial_segments = 8
+	_append_mesh(st, tier, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.1, 0.0)), dark)
+	_append_mesh(st, tier, Transform3D(Basis.IDENTITY.scaled(Vector3(0.80, 1.05, 0.80)), Vector3(0.05, 4.2, 0.03)), mid)
+	var spire := CylinderMesh.new()
+	spire.top_radius = 0.08
+	spire.bottom_radius = 0.44
+	spire.height = 2.3
+	spire.radial_segments = 7
+	_append_mesh(st, spire, Transform3D(Basis.IDENTITY, Vector3(-0.02, 6.2, -0.02)), mid.lightened(0.05))
 
 	st.generate_normals()
 	return st.commit()
@@ -167,24 +333,87 @@ func _build_tree_mesh(
 func _build_palm_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bark := Color("#8B6D52")
-	var frond_col := Color("#5B8A4A")
+	var bark := Color("#85664B")
+	var bark_dark := Color("#6B5038")
+	var frond_mid := Color("#4D7B3E")
+	var frond_lit := Color("#62924E")
 
-	var seg := CylinderMesh.new()
-	seg.top_radius = 0.20
-	seg.bottom_radius = 0.28
-	seg.height = 5.4
-	seg.radial_segments = 7
-	_append_mesh(st, seg, Transform3D(Basis.IDENTITY.rotated(Vector3.BACK, 0.10), Vector3(0.22, 2.7, 0.0)), bark)
+	# 3-segment gracefully curving coastal palm trunk.
+	var seg_a := CylinderMesh.new()
+	seg_a.top_radius = 0.25
+	seg_a.bottom_radius = 0.34
+	seg_a.height = 2.0
+	seg_a.radial_segments = 7
+	_append_mesh(st, seg_a, Transform3D(Basis(Vector3.BACK, -0.07), Vector3(0.06, 0.95, 0.0)), bark_dark)
 
-	var frond := BoxMesh.new()
-	frond.size = Vector3(0.55, 0.12, 2.55)
-	for k in range(6):
-		var angle: float = (float(k) / 6.0) * TAU
-		var b: Basis = Basis(Vector3.UP, angle) * Basis(Vector3.RIGHT, 0.36)
-		var off: Vector3 = Vector3(0.45, 5.25, 0.0) + b * Vector3(0.0, 0.0, 1.15)
-		_append_mesh(st, frond, Transform3D(b, off), frond_col.lightened(0.05 if k % 2 == 0 else -0.04))
+	var seg_b := CylinderMesh.new()
+	seg_b.top_radius = 0.21
+	seg_b.bottom_radius = 0.26
+	seg_b.height = 2.0
+	seg_b.radial_segments = 7
+	_append_mesh(st, seg_b, Transform3D(Basis(Vector3.BACK, -0.14), Vector3(0.28, 2.75, 0.02)), bark)
 
+	var seg_c := CylinderMesh.new()
+	seg_c.top_radius = 0.17
+	seg_c.bottom_radius = 0.22
+	seg_c.height = 1.9
+	seg_c.radial_segments = 7
+	_append_mesh(st, seg_c, Transform3D(Basis(Vector3.BACK, -0.19), Vector3(0.60, 4.45, 0.04)), bark_dark)
+
+	# 8 two-segment arching palm fronds for lively coastal silhouette.
+	var crown_origin := Vector3(0.76, 5.25, 0.04)
+	var inner_blade := BoxMesh.new()
+	inner_blade.size = Vector3(0.56, 0.10, 1.45)
+	var outer_blade := BoxMesh.new()
+	outer_blade.size = Vector3(0.42, 0.08, 1.35)
+	for k in range(8):
+		var angle: float = (float(k) / 8.0) * TAU
+		var pitch_up: float = -0.22 if k % 2 == 0 else 0.08
+		var b_in: Basis = Basis(Vector3.UP, angle) * Basis(Vector3.RIGHT, pitch_up)
+		var mid_pt: Vector3 = crown_origin + b_in * Vector3(0.0, 0.0, 0.72)
+		var end_pt: Vector3 = crown_origin + b_in * Vector3(0.0, 0.0, 1.42)
+		var b_out: Basis = Basis(Vector3.UP, angle) * Basis(Vector3.RIGHT, pitch_up + 0.56)
+		var tip_pt: Vector3 = end_pt + b_out * Vector3(0.0, 0.0, 0.65)
+		var c: Color = frond_lit if k % 2 == 0 else frond_mid
+		_append_mesh(st, inner_blade, Transform3D(b_in, mid_pt), c)
+		_append_mesh(st, outer_blade, Transform3D(b_out, tip_pt), c.darkened(0.08))
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_scrub_bush_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_a := Color("#4A5F36")
+	var c_b := Color("#617344")
+	var c_c := Color("#3D4D2C")
+	var lobe := SphereMesh.new()
+	lobe.radius = 0.62
+	lobe.height = 0.90
+	lobe.radial_segments = 7
+	lobe.rings = 3
+	_append_mesh(st, lobe, Transform3D(Basis.IDENTITY.scaled(Vector3(1.15, 0.72, 1.0)), Vector3(0.0, 0.36, 0.0)), c_a)
+	_append_mesh(st, lobe, Transform3D(Basis.IDENTITY.scaled(Vector3(0.86, 0.64, 0.80)), Vector3(0.45, 0.28, 0.22)), c_b)
+	_append_mesh(st, lobe, Transform3D(Basis.IDENTITY.scaled(Vector3(0.78, 0.58, 0.74)), Vector3(-0.38, 0.26, -0.24)), c_c)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_boulder_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stone_lit := Color("#A89C89")
+	var stone_mid := Color("#8B7F6D")
+	var stone_moss := Color("#6D7058")
+	var rock := SphereMesh.new()
+	rock.radius = 0.88
+	rock.height = 1.25
+	rock.radial_segments = 6
+	rock.rings = 3
+	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 0.5).scaled(Vector3(1.22, 0.76, 0.96)), Vector3(0.0, 0.36, 0.0)), stone_lit)
+	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 1.8).scaled(Vector3(0.76, 0.62, 0.70)), Vector3(0.68, 0.24, 0.22)), stone_mid)
+	_append_mesh(st, rock, Transform3D(Basis(Vector3.UP, 2.7).scaled(Vector3(0.64, 0.44, 0.58)), Vector3(-0.46, 0.18, -0.32)), stone_moss)
 	st.generate_normals()
 	return st.commit()
 
@@ -193,12 +422,12 @@ func _build_tuft_mesh(color: Color, radius: float, height: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var blade := BoxMesh.new()
-	blade.size = Vector3(0.16, height, 0.06)
-	for k in range(4):
-		var yaw: float = float(k) * 0.8
-		var tilt: float = 0.22 if k % 2 == 0 else -0.22
+	blade.size = Vector3(0.15, height, 0.06)
+	for k in range(5):
+		var yaw: float = float(k) * 1.25
+		var tilt: float = 0.24 if k % 2 == 0 else -0.20
 		var b: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt)
-		_append_mesh(st, blade, Transform3D(b, Vector3(cos(yaw) * radius * 0.25, height * 0.45, sin(yaw) * radius * 0.25)), color)
+		_append_mesh(st, blade, Transform3D(b, Vector3(cos(yaw) * radius * 0.24, height * 0.42, sin(yaw) * radius * 0.24)), color)
 	st.generate_normals()
 	return st.commit()
 
@@ -209,21 +438,21 @@ func _build_poppy_patch_mesh() -> ArrayMesh:
 	var stem := CylinderMesh.new()
 	stem.top_radius = 0.025
 	stem.bottom_radius = 0.03
-	stem.height = 0.46
+	stem.height = 0.44
 	stem.radial_segments = 4
 	var bloom := SphereMesh.new()
-	bloom.radius = 0.14
-	bloom.height = 0.16
+	bloom.radius = 0.13
+	bloom.height = 0.15
 	bloom.radial_segments = 6
 	bloom.rings = 3
-	var red := Color("#E44A3C")
-	var leaf := Color("#5A7A42")
+	var red := Color("#DC4638")
+	var leaf := Color("#4D6E38")
 	for k in range(3):
 		var a: float = float(k) * 2.1
 		var px: float = cos(a) * 0.34
 		var pz: float = sin(a) * 0.34
-		_append_mesh(st, stem, Transform3D(Basis.IDENTITY, Vector3(px, 0.22, pz)), leaf)
-		_append_mesh(st, bloom, Transform3D(Basis.IDENTITY, Vector3(px, 0.46, pz)), red)
+		_append_mesh(st, stem, Transform3D(Basis.IDENTITY, Vector3(px, 0.20, pz)), leaf)
+		_append_mesh(st, bloom, Transform3D(Basis.IDENTITY, Vector3(px, 0.44, pz)), red)
 	st.generate_normals()
 	return st.commit()
 

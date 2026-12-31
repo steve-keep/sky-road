@@ -3,8 +3,9 @@ class_name HeroLandmarks
 
 # Sector hero landmarks (US-3.3, ADR-001, ADR-004).
 # Supports optional res://routes/<route_id>/landmarks.json manifests, or places
-# 3 stylized Mallorca landmarks (stone windmill, hillside villa/ruin, distant coastal village)
-# anchored cleanly to the road spline and terrain heightfield.
+# camera-visible stylized Mallorca landmarks (stone windmill, coastal watchtower,
+# hillside villa, distant coastal village) anchored deeply into the terrain heightfield
+# within the active fog sightline (<= 550 m from start on any route length).
 
 var _windmill_sails: Array[Node3D] = []
 
@@ -25,10 +26,31 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 				if get_child_count() > 0:
 					return
 
-	# Default stylized hero landmarks visible at cruise FOV along the coastal loop.
-	_place_by_distance(total_length_m * 0.22, -26.0, "windmill", sample_fn, terrain_fn)
-	_place_by_distance(total_length_m * 0.56, -24.0, "villa", sample_fn, terrain_fn)
-	_place_by_distance(total_length_m * 0.90, 48.0, "village", sample_fn, terrain_fn)
+	# Place landmarks at metric offsets visible from the start camera and along the coastal sightline
+	# instead of percentage-of-route offsets that pushed them miles beyond the 900 m fog plane.
+	_try_place(92.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
+	_try_place(190.0, total_length_m, 26.0, "watchtower", sample_fn, terrain_fn)
+	_try_place(315.0, total_length_m, -28.0, "villa", sample_fn, terrain_fn)
+	_try_place(510.0, total_length_m, 44.0, "village", sample_fn, terrain_fn)
+
+	# Add repeating distant landmarks along longer routes so sightlines stay rich past the intro.
+	if total_length_m > 1100.0:
+		_try_place(860.0, total_length_m, -30.0, "watchtower", sample_fn, terrain_fn)
+	if total_length_m > 1700.0:
+		_try_place(1320.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
+
+
+func _try_place(
+	dist_m: float,
+	total_length_m: float,
+	offset_m: float,
+	kind: String,
+	sample_fn: Callable,
+	terrain_fn: Callable
+) -> void:
+	if dist_m >= total_length_m - 18.0:
+		return
+	_place_by_distance(dist_m, offset_m, kind, sample_fn, terrain_fn)
 
 
 func _process(delta: float) -> void:
@@ -57,46 +79,51 @@ func _place_by_distance(dist_m: float, offset_m: float, kind: String, sample_fn:
 	var wz: float = pos.z + right.z * offset_m
 	var wy: float = float(terrain_fn.call(wx, wz))
 	if wy < -9000.0:
-		wy = pos.y + (6.0 if offset_m < 0.0 else -2.0)
+		wy = pos.y + (6.0 if offset_m < 0.0 else -1.0)
 
 	var node: Node3D
+	var sink_y: float = 2.4
 	match kind:
 		"windmill":
 			node = _build_windmill()
+		"watchtower":
+			node = _build_coastal_watchtower()
+			wy = maxf(wy, 1.2)
 		"village":
 			node = _build_coastal_village()
-			wy = maxf(wy, 2.5)
+			wy = maxf(wy, 1.8)
+			sink_y = 2.8
 		_:
 			node = _build_hillside_villa()
 
-	node.position = Vector3(wx, wy - 0.8, wz)
-	var look_target := Vector3(pos.x, node.position.y, pos.z)
-	if not node.position.is_equal_approx(look_target):
-		node.look_at(look_target, Vector3.UP)
+	var spawn_pos := Vector3(wx, wy - sink_y, wz)
+	var look_target := Vector3(pos.x, spawn_pos.y, pos.z)
+	if not spawn_pos.is_equal_approx(look_target):
+		node.look_at_from_position(spawn_pos, look_target, Vector3.UP)
+	else:
+		node.position = spawn_pos
 	add_child(node)
 
 
 func _build_windmill() -> Node3D:
 	var root := Node3D.new()
 	root.name = "MallorcaWindmill"
-	var stone := _mat(Color("#C9BFA9"), 0.88)
-	var trim := _mat(Color("#A89D88"), 0.90)
-	var roof := _mat(Color("#B4553B"), 0.74)
-	var wood := _mat(Color("#5C402B"), 0.86)
-	var sail_mat := _mat(Color("#DDD6C8"), 0.78)
+	var stone := _mat(Color("#C2B59E"), 0.89)
+	var trim := _mat(Color("#9A8D76"), 0.91)
+	var roof := _mat(Color("#AE5037"), 0.76)
+	var wood := _mat(Color("#543A26"), 0.87)
+	var sail_mat := _mat(Color("#D8D0C0"), 0.80)
 
-	# Chunky tapered limestone tower + stone plinth.
-	_add_cyl(root, Vector3(0.0, 1.2, 0.0), 4.6, 5.2, 2.4, trim)
-	_add_cyl(root, Vector3(0.0, 7.2, 0.0), 3.3, 4.4, 10.6, stone)
-	# Conical terracotta cap.
-	_add_cyl(root, Vector3(0.0, 14.3, 0.0), 0.25, 3.85, 3.8, roof)
-	# Wooden doorway & upper window.
-	_add_box(root, Vector3(0.0, 2.5, -4.3), Vector3(1.6, 2.8, 0.4), wood)
-	_add_box(root, Vector3(0.0, 9.2, -3.5), Vector3(1.1, 1.5, 0.4), wood)
+	# Deep masonry plinth + chunky tapered limestone tower.
+	_add_cyl(root, Vector3(0.0, 2.2, 0.0), 4.8, 5.8, 4.4, trim)
+	_add_cyl(root, Vector3(0.0, 8.8, 0.0), 3.3, 4.5, 11.4, stone)
+	_add_cyl(root, Vector3(0.0, 16.3, 0.0), 0.25, 3.9, 4.0, roof)
+	_add_box(root, Vector3(0.0, 4.2, -4.35), Vector3(1.6, 2.8, 0.5), wood)
+	_add_box(root, Vector3(0.0, 10.8, -3.5), Vector3(1.1, 1.5, 0.45), wood)
 
 	# Rotating 6-blade cloth sails facing the road.
 	var hub := Node3D.new()
-	hub.position = Vector3(0.0, 11.4, -4.0)
+	hub.position = Vector3(0.0, 13.0, -4.05)
 	root.add_child(hub)
 	_windmill_sails.append(hub)
 
@@ -106,47 +133,69 @@ func _build_windmill() -> Node3D:
 		var arm := Node3D.new()
 		arm.rotation.z = angle
 		hub.add_child(arm)
-		_add_box(arm, Vector3(0.0, 3.6, -0.45), Vector3(0.24, 7.2, 0.16), wood)
-		_add_box(arm, Vector3(0.55, 4.1, -0.50), Vector3(0.95, 5.4, 0.08), sail_mat)
+		_add_box(arm, Vector3(0.0, 3.7, -0.45), Vector3(0.24, 7.4, 0.16), wood)
+		_add_box(arm, Vector3(0.55, 4.2, -0.50), Vector3(0.98, 5.5, 0.08), sail_mat)
 
+	return root
+
+
+func _build_coastal_watchtower() -> Node3D:
+	# Iconic Mallorcan coastal stone watchtower ("talaya") for strong horizon silhouette.
+	var root := Node3D.new()
+	root.name = "CoastalWatchtower"
+	var stone := _mat(Color("#B6A891"), 0.90)
+	var base_stone := _mat(Color("#8E816C"), 0.92)
+	var rim := _mat(Color("#7C6F5C"), 0.90)
+	var dark := _mat(Color("#362E27"), 0.85)
+
+	_add_cyl(root, Vector3(0.0, 2.5, 0.0), 4.2, 5.4, 5.0, base_stone)
+	_add_cyl(root, Vector3(0.0, 9.6, 0.0), 3.3, 4.1, 10.2, stone)
+	_add_cyl(root, Vector3(0.0, 15.1, 0.0), 3.85, 3.65, 1.3, rim)
+	# Crenellated parapet silhouette ring.
+	for i in range(8):
+		var a: float = (float(i) / 8.0) * TAU
+		_add_box(root, Vector3(cos(a) * 3.45, 16.25, sin(a) * 3.45), Vector3(1.15, 1.1, 0.85), rim)
+	_add_box(root, Vector3(0.0, 10.6, -3.55), Vector3(0.85, 1.8, 0.45), dark)
+	_add_box(root, Vector3(0.0, 6.2, -3.95), Vector3(1.2, 2.2, 0.45), dark)
 	return root
 
 
 func _build_hillside_villa() -> Node3D:
 	var root := Node3D.new()
 	root.name = "HillsideVilla"
-	var stucco := _mat(Color("#CFC4B0"), 0.86)
-	var roof := _mat(Color("#B4553B"), 0.74)
-	var dark := _mat(Color("#3C322B"), 0.80)
+	var plinth := _mat(Color("#8F826E"), 0.92)
+	var stucco := _mat(Color("#C9BCA7"), 0.87)
+	var roof := _mat(Color("#AE5037"), 0.76)
+	var dark := _mat(Color("#392F28"), 0.82)
 
-	# Main limestone house block + side watchtower.
-	_add_box(root, Vector3(0.0, 3.4, 0.0), Vector3(11.0, 6.8, 7.2), stucco)
-	_add_box(root, Vector3(0.0, 7.3, 0.0), Vector3(11.8, 1.3, 7.9), roof)
-	_add_box(root, Vector3(5.6, 5.4, 0.0), Vector3(4.6, 10.8, 4.8), stucco)
-	_add_box(root, Vector3(5.6, 11.4, 0.0), Vector3(5.2, 1.3, 5.4), roof)
-	# Recessed arched window cues.
+	_add_box(root, Vector3(2.2, 1.8, 0.0), Vector3(17.4, 3.6, 9.2), plinth)
+	_add_box(root, Vector3(0.0, 6.6, 0.0), Vector3(11.4, 6.8, 7.2), stucco)
+	_add_box(root, Vector3(0.0, 10.6, 0.0), Vector3(12.2, 1.3, 8.0), roof)
+	_add_box(root, Vector3(5.8, 8.6, 0.0), Vector3(4.8, 10.8, 5.0), stucco)
+	_add_box(root, Vector3(5.8, 14.6, 0.0), Vector3(5.4, 1.3, 5.6), roof)
 	for x_off in [-3.2, 0.0, 3.0]:
 		var xf: float = float(x_off)
-		_add_box(root, Vector3(xf, 4.6, -3.65), Vector3(1.1, 1.8, 0.25), dark)
-	_add_box(root, Vector3(5.6, 8.6, -2.45), Vector3(1.1, 1.8, 0.25), dark)
+		_add_box(root, Vector3(xf, 7.8, -3.65), Vector3(1.1, 1.8, 0.25), dark)
+	_add_box(root, Vector3(5.8, 11.8, -2.55), Vector3(1.1, 1.8, 0.25), dark)
 	return root
 
 
 func _build_coastal_village() -> Node3D:
 	var root := Node3D.new()
 	root.name = "CoastalVillageSilhouette"
-	var stucco_a := _mat(Color("#D4C9B6"), 0.86)
-	var stucco_b := _mat(Color("#C0B099"), 0.88)
-	var roof := _mat(Color("#B4553B"), 0.76)
+	var plinth := _mat(Color("#8B7E6B"), 0.92)
+	var stucco_a := _mat(Color("#CDC0AA"), 0.87)
+	var stucco_b := _mat(Color("#B8A78F"), 0.89)
+	var roof := _mat(Color("#AE5037"), 0.78)
 
-	# Cluster of sunlit Mediterranean houses + church bell tower on headland.
+	_add_box(root, Vector3(1.0, 1.8, 1.2), Vector3(34.0, 3.6, 16.0), plinth)
 	var houses: Array[Vector4] = [
-		Vector4(-12.0, 0.0, -4.0, 6.0),
-		Vector4(-5.5, 1.0, 1.5, 7.2),
-		Vector4(1.0, 0.0, -2.0, 6.5),
-		Vector4(8.0, 1.6, 3.0, 8.0),
-		Vector4(14.5, 0.5, -1.5, 6.2),
-		Vector4(-1.5, 3.0, 7.0, 7.0),
+		Vector4(-12.0, 3.2, -4.0, 6.2),
+		Vector4(-5.5, 4.2, 1.5, 7.4),
+		Vector4(1.0, 3.2, -2.0, 6.6),
+		Vector4(8.0, 4.8, 3.0, 8.2),
+		Vector4(14.5, 3.7, -1.5, 6.4),
+		Vector4(-1.5, 6.2, 7.0, 7.2),
 	]
 	for i in range(houses.size()):
 		var h: Vector4 = houses[i]
@@ -154,9 +203,8 @@ func _build_coastal_village() -> Node3D:
 		_add_box(root, Vector3(h.x, h.y + h.w * 0.5, h.z), Vector3(6.2, h.w, 5.4), col_mat)
 		_add_box(root, Vector3(h.x, h.y + h.w + 0.6, h.z), Vector3(6.8, 1.2, 6.0), roof)
 
-	# Iconic village bell tower rising above the rooftops.
-	_add_box(root, Vector3(2.2, 9.5, 4.2), Vector3(4.2, 19.0, 4.2), stucco_a)
-	_add_cyl(root, Vector3(2.2, 20.6, 4.2), 0.35, 3.2, 3.4, roof)
+	_add_box(root, Vector3(2.2, 12.7, 4.2), Vector3(4.2, 19.0, 4.2), stucco_a)
+	_add_cyl(root, Vector3(2.2, 23.8, 4.2), 0.35, 3.2, 3.4, roof)
 	return root
 
 

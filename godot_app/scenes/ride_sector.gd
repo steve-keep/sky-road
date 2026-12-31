@@ -27,8 +27,17 @@ var _trainer_label: String = "DEMO"
 var _is_real_sector: bool = false
 
 var _waypoints: Array[Dictionary] = []
+var _wp_pos_arr: PackedVector3Array = PackedVector3Array()
+var _wp_dist_arr: PackedFloat32Array = PackedFloat32Array()
+var _wp_grade_arr: PackedFloat32Array = PackedFloat32Array()
+var _last_seg_hint: int = 0
 var _total_length_m: float = 0.0
 var _terrain_grid: Dictionary = {}
+
+var _terrain_shader: Shader = null
+var _road_shader: Shader = null
+var _ocean_shader: Shader = null
+var _shoulder_mat: StandardMaterial3D = null
 
 var _distance_m: float = 0.0
 var _speed_kmh: float = DEFAULT_SPEED_KMH
@@ -69,9 +78,12 @@ func _call_deferred_load() -> void:
 
 
 func _run_staged_load() -> void:
+	var t_start: int = Time.get_ticks_usec()
 	await get_tree().process_frame
 	_set_loading_progress(12.0, "Loading route spline & terrain...")
 
+	var t0: int = Time.get_ticks_usec()
+	_preload_shared_assets()
 	if ClassDB.class_exists(&"SolRideCore"):
 		_core = ClassDB.instantiate(&"SolRideCore")
 		if _core is Node:
@@ -80,43 +92,89 @@ func _run_staged_load() -> void:
 		_safe_log("WARN", "RIDE", "SolRideCore class not registered; using GDScript mirror")
 
 	_load_sector_data()
+	_rebuild_waypoint_cache()
+	var t_spline_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
 	_safe_log("INFO", "RIDE", "Sector loaded: real=" + str(_is_real_sector) + " waypoints=" + str(_waypoints.size()) + " len_m=" + ("%.1f" % _total_length_m))
+	_safe_log("INFO", "PERF", "spline_and_cache=" + ("%.1f" % t_spline_ms) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(28.0, "Preparing Mediterranean sky & sea...")
+	t0 = Time.get_ticks_usec()
 	_setup_environment()
 	_build_ocean_plane()
+	_safe_log("INFO", "PERF", "env_and_ocean=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(48.0, "Sculpting limestone cliffs & coastline...")
+	t0 = Time.get_ticks_usec()
 	_build_terrain_mesh()
+	_safe_log("INFO", "PERF", "terrain_mesh=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(66.0, "Laying asphalt & dry-stone walls...")
+	t0 = Time.get_ticks_usec()
 	_build_road_ribbon()
+	var t_road_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	t0 = Time.get_ticks_usec()
 	_build_road_edge_kit()
+	var t_edge_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	_safe_log("INFO", "PERF", "road_ribbon=" + ("%.1f" % t_road_ms) + "ms road_edge_kit=" + ("%.1f" % t_edge_ms) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(82.0, "Planting olive groves & landmarks...")
+	t0 = Time.get_ticks_usec()
 	_build_foliage_scatter()
+	var t_foliage_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	t0 = Time.get_ticks_usec()
 	_build_hero_landmarks()
+	var t_landmarks_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	_safe_log("INFO", "PERF", "foliage_scatter=" + ("%.1f" % t_foliage_ms) + "ms hero_landmarks=" + ("%.1f" % t_landmarks_ms) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(94.0, "Warming up cyclist & HUD...")
+	t0 = Time.get_ticks_usec()
 	_build_cyclist()
 	_build_chase_camera()
 	_build_hud()
 	_update_rider_and_camera(0.0, true)
+	_safe_log("INFO", "PERF", "cyclist_cam_hud=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 
 	# Allow 2 frames for Vulkan Forward Mobile shader compilation behind the loading overlay.
+	t0 = Time.get_ticks_usec()
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_safe_log("INFO", "PERF", "shader_warmup_2f=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 
 	_set_loading_progress(100.0, "Ready to ride!")
 	RenderingServer.set_default_clear_color(Color("#1E65C4"))
 	_scene_ready = true
 	_fade_out_loading_screen()
+	_safe_log("INFO", "PERF", "total_ready=" + ("%.1f" % (float(Time.get_ticks_usec() - t_start) * 0.001)) + "ms")
 	_safe_log("INFO", "RIDE", "RideSector stylized coastal scene ready")
+
+
+func _preload_shared_assets() -> void:
+	_terrain_shader = preload(TERRAIN_SHADER_PATH)
+	_road_shader = preload(ROAD_SHADER_PATH)
+	_ocean_shader = preload(OCEAN_SHADER_PATH)
+	_shoulder_mat = StandardMaterial3D.new()
+	_shoulder_mat.vertex_color_use_as_albedo = true
+	_shoulder_mat.vertex_color_is_srgb = true
+	_shoulder_mat.roughness = 0.94
+	_shoulder_mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+
+func _rebuild_waypoint_cache() -> void:
+	var n: int = _waypoints.size()
+	_wp_pos_arr.resize(n)
+	_wp_dist_arr.resize(n)
+	_wp_grade_arr.resize(n)
+	_last_seg_hint = 0
+	for i in range(n):
+		var wp: Dictionary = _waypoints[i]
+		_wp_pos_arr[i] = Vector3(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)), float(wp.get("z", 0.0)))
+		_wp_dist_arr[i] = float(wp.get("distance_m", 0.0))
+		_wp_grade_arr[i] = float(wp.get("grade_pct", 0.0))
 
 
 func _show_loading_screen() -> void:
@@ -337,12 +395,12 @@ func _setup_environment() -> void:
 	sun.light_energy = 0.92
 	sun.light_indirect_energy = 0.50
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.4
-	sun.shadow_blur = 1.4
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.85
+	sun.shadow_blur = 1.25
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 160.0
-	sun.directional_shadow_fade_start = 0.82
+	sun.directional_shadow_max_distance = 125.0
+	sun.directional_shadow_fade_start = 0.80
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 
@@ -368,7 +426,7 @@ func _build_ocean_plane() -> void:
 	plane.subdivide_width = 48
 	plane.subdivide_depth = 48
 	_ocean_mat = ShaderMaterial.new()
-	_ocean_mat.shader = preload(OCEAN_SHADER_PATH)
+	_ocean_mat.shader = _ocean_shader if _ocean_shader != null else preload(OCEAN_SHADER_PATH)
 	_ocean_mesh = MeshInstance3D.new()
 	_ocean_mesh.name = "MediterraneanOcean"
 	_ocean_mesh.mesh = plane
@@ -396,13 +454,14 @@ func _build_terrain_mesh() -> void:
 				var p10 := Vector3(ox + float(c + 1) * cell, heights[r * w + c + 1], oz + float(r) * cell)
 				var p01 := Vector3(ox + float(c) * cell, heights[(r + 1) * w + c], oz + float(r + 1) * cell)
 				var p11 := Vector3(ox + float(c + 1) * cell, heights[(r + 1) * w + c + 1], oz + float(r + 1) * cell)
-				_emit_terrain_quad(st, p00, p10, p01, p11, 0.0, 0.0)
+				_emit_terrain_quad(st, p01, p11, p00, p10, 0.0, 0.0)
 				quads += 1
 	else:
-		# Tuck terrain inward past ±ROAD_HALF_W (±2.9 m) underneath the road ribbon to eliminate
-		# the jagged blue gap that previously peeked along both road shoulders.
-		var left_offsets: Array[float] = [-(ROAD_HALF_W - 0.6), -4.4, -10.5, -22.0, -40.0, -76.0]
-		var right_offsets: Array[float] = [ROAD_HALF_W - 0.6, 4.4, 10.5, 22.0, 40.0, 68.0]
+		# Higher-resolution coastal cross-section gives sculpted limestone cliff ledges on the left
+		# and smooth sea-facing terraces on the right. Inner vertices sit strictly below the road deck
+		# and shoulder curb apron (y = -0.32 m) so zero terrain ever pokes through or leaves a blue gap.
+		var left_offsets: Array[float] = [-(ROAD_HALF_W - 1.0), -(ROAD_HALF_W + 0.5), -6.2, -9.2, -13.5, -19.5, -28.0, -42.0, -64.0, -90.0]
+		var right_offsets: Array[float] = [ROAD_HALF_W - 1.0, ROAD_HALF_W + 0.5, 6.0, 9.2, 14.5, 22.5, 34.0, 50.0, 72.0]
 		for i in range(_waypoints.size() - 1):
 			var a: Vector3 = _wp_pos(_waypoints[i])
 			var b: Vector3 = _wp_pos(_waypoints[i + 1])
@@ -418,32 +477,32 @@ func _build_terrain_mesh() -> void:
 			for s_idx in range(left_offsets.size() - 1):
 				var lo0: float = left_offsets[s_idx]
 				var lo1: float = left_offsets[s_idx + 1]
-				var m0: float = 1.0 if s_idx == 0 else 0.0
-				var m1: float = 0.65 if s_idx == 0 else 0.0
+				var m_outer: float = 0.85 if s_idx == 1 else (1.0 if s_idx == 0 else 0.0)
+				var m_inner: float = 0.0 if s_idx >= 2 else (0.28 if s_idx == 1 else 1.0)
 				_emit_terrain_quad(
 					st,
 					a + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, da), 0.0),
 					a + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, da), 0.0),
 					b + right * lo1 + Vector3(0.0, _coastal_profile_dy(lo1, db), 0.0),
 					b + right * lo0 + Vector3(0.0, _coastal_profile_dy(lo0, db), 0.0),
-					m1,
-					m0
+					m_inner,
+					m_outer
 				)
 				quads += 1
 
 			for s_idx in range(right_offsets.size() - 1):
 				var ro0: float = right_offsets[s_idx]
 				var ro1: float = right_offsets[s_idx + 1]
-				var m0: float = 1.0 if s_idx == 0 else 0.0
-				var m1: float = 0.65 if s_idx == 0 else 0.0
+				var m_inner: float = 0.85 if s_idx == 1 else (1.0 if s_idx == 0 else 0.0)
+				var m_outer: float = 0.0 if s_idx >= 2 else (0.28 if s_idx == 1 else 1.0)
 				_emit_terrain_quad(
 					st,
 					a + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, da), 0.0),
 					a + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, da), 0.0),
 					b + right * ro0 + Vector3(0.0, _coastal_profile_dy(ro0, db), 0.0),
 					b + right * ro1 + Vector3(0.0, _coastal_profile_dy(ro1, db), 0.0),
-					m0,
-					m1
+					m_inner,
+					m_outer
 				)
 				quads += 1
 
@@ -451,7 +510,7 @@ func _build_terrain_mesh() -> void:
 		return
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
-	mat.shader = preload(TERRAIN_SHADER_PATH)
+	mat.shader = _terrain_shader if _terrain_shader != null else preload(TERRAIN_SHADER_PATH)
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.name = "CoastalTerrain"
 	mesh_inst.mesh = st.commit()
@@ -460,16 +519,19 @@ func _build_terrain_mesh() -> void:
 
 
 func _coastal_profile_dy(lat_offset: float, dist_m: float) -> float:
-	if absf(lat_offset) <= ROAD_HALF_W + 0.1:
-		return -0.14
+	if absf(lat_offset) <= ROAD_HALF_W + 0.55:
+		return -0.32
 	if lat_offset < 0.0:
-		# Sculpted inland cliff with grassy shelf + undulating limestone crags for strong light/shadow read.
-		var inland: float = maxf(0.0, -lat_offset - ROAD_HALF_W)
-		var terrace: float = sin(inland * 0.24) * 1.4
-		var ridge: float = (sin(dist_m * 0.022) * 2.8 + cos(dist_m * 0.011 + inland * 0.06) * 2.4) * clampf(inland / 26.0, 0.0, 1.0)
-		return -0.12 + pow(inland * 0.135, 1.24) * 3.8 + terrace + ridge
-	var sea_out: float = maxf(0.0, lat_offset - ROAD_HALF_W)
-	return -0.12 - sea_out * 0.22 - maxf(0.0, (sea_out - 24.0) * 0.10)
+		# Sculpted inland cliff with alternating limestone ledges, grassy shelf, and crag modulation.
+		var inland: float = maxf(0.0, -lat_offset - (ROAD_HALF_W + 0.55))
+		var shelf: float = sin(inland * 0.28 + sin(dist_m * 0.014) * 0.8) * 1.65
+		var crag: float = (sin(dist_m * 0.025 + inland * 0.08) * 2.4 + cos(dist_m * 0.012 - inland * 0.05) * 3.1) * clampf(inland / 20.0, 0.0, 1.0)
+		var base_rise: float = pow(inland * 0.145, 1.22) * 3.9
+		return -0.24 + maxf(0.0, base_rise + shelf * clampf(inland / 6.0, 0.0, 1.0) + crag)
+	# Gentle coastal verge transitioning down into sandy beach & seabed.
+	var sea_out: float = maxf(0.0, lat_offset - (ROAD_HALF_W + 0.55))
+	var verge: float = sin(dist_m * 0.018) * 0.28 * clampf(sea_out / 12.0, 0.0, 1.0)
+	return -0.26 - sea_out * 0.19 - maxf(0.0, (sea_out - 22.0) * 0.13) + verge
 
 
 func _emit_terrain_quad(
@@ -481,8 +543,10 @@ func _emit_terrain_quad(
 	mask_left: float,
 	mask_right: float
 ) -> void:
-	var verts: Array[Vector3] = [p00, p10, p11, p00, p11, p01]
-	var masks: Array[float] = [mask_left, mask_right, mask_right, mask_left, mask_right, mask_left]
+	# Clockwise front-face winding in Godot right-handed coords yields +Y outward normals
+	# when p00=near-left, p10=near-right, p01=far-left, p11=far-right.
+	var verts: Array[Vector3] = [p00, p01, p11, p00, p11, p10]
+	var masks: Array[float] = [mask_left, mask_left, mask_right, mask_left, mask_right, mask_right]
 	for idx in range(verts.size()):
 		st.set_color(Color(masks[idx], 0.0, 0.0, 1.0))
 		st.add_vertex(verts[idx])
@@ -493,11 +557,16 @@ func _build_road_ribbon() -> void:
 		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shoulder_st := SurfaceTool.new()
+	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
 	var stripe_w: float = 0.16
 	var shoulder_w: float = 0.44
-	var asphalt := Color("#2C323B")
-	var edge := Color("#DCE3EB")
-	var dash := Color("#EAB854")
+	var asphalt := Color("#31353D")
+	var edge := Color("#D8DFE7")
+	var dash := Color("#E5B454")
+	var gravel_top := Color("#8B806C")
+	var gravel_outer := Color("#6E6351")
 
 	for i in range(_waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(_waypoints[i])
@@ -509,7 +578,7 @@ func _build_road_ribbon() -> void:
 		fwd = fwd.normalized()
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 		var lift := Vector3(0.0, 0.03, 0.0)
-		var road_w: float = ROAD_HALF_W + 0.35
+		var road_w: float = ROAD_HALF_W + 0.12
 		_emit_road_quad(st, a - right * road_w, a + right * road_w, b - right * road_w, b + right * road_w, 0.0, 1.0, asphalt)
 		_emit_road_quad(st, a - right * (ROAD_HALF_W - shoulder_w) + lift, a - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b - right * (ROAD_HALF_W - shoulder_w) + lift, b - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, 0.5, 0.5, edge)
 		_emit_road_quad(st, a + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, a + right * (ROAD_HALF_W - shoulder_w) + lift, b + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b + right * (ROAD_HALF_W - shoulder_w) + lift, 0.5, 0.5, edge)
@@ -517,14 +586,36 @@ func _build_road_ribbon() -> void:
 		if int(floor(dist_a / 12.0)) % 2 == 0:
 			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
 
+		# Solid beveled gravel/limestone shoulder aprons extending cleanly beneath the retaining
+		# walls and coastal guardrails to eliminate any sawtooth ocean/sky bleed along the road edge.
+		var in_off: float = ROAD_HALF_W + 0.02
+		var mid_off: float = ROAD_HALF_W + 1.05
+		var out_off: float = ROAD_HALF_W + 2.45
+		var y_in := Vector3(0.0, -0.015, 0.0)
+		var y_mid := Vector3(0.0, -0.06, 0.0)
+		var y_out := Vector3(0.0, -0.52, 0.0)
+		# Left inland apron
+		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * in_off + y_in, b - right * mid_off + y_mid, b - right * in_off + y_in, gravel_top)
+		_emit_colored_quad(shoulder_st, a - right * out_off + y_out, a - right * mid_off + y_mid, b - right * out_off + y_out, b - right * mid_off + y_mid, gravel_outer)
+		# Right coastal apron
+		_emit_colored_quad(shoulder_st, a + right * in_off + y_in, a + right * mid_off + y_mid, b + right * in_off + y_in, b + right * mid_off + y_mid, gravel_top)
+		_emit_colored_quad(shoulder_st, a + right * mid_off + y_mid, a + right * out_off + y_out, b + right * mid_off + y_mid, b + right * out_off + y_out, gravel_outer)
+
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
-	mat.shader = preload(ROAD_SHADER_PATH)
+	mat.shader = _road_shader if _road_shader != null else preload(ROAD_SHADER_PATH)
 	var road := MeshInstance3D.new()
 	road.name = "RoadRibbon"
 	road.mesh = st.commit()
 	road.material_override = mat
 	add_child(road)
+
+	shoulder_st.generate_normals()
+	var shoulders := MeshInstance3D.new()
+	shoulders.name = "RoadShoulders"
+	shoulders.mesh = shoulder_st.commit()
+	shoulders.material_override = _shoulder_mat
+	add_child(shoulders)
 
 
 func _emit_road_quad(
@@ -537,10 +628,11 @@ func _emit_road_quad(
 	u1: float,
 	col: Color
 ) -> void:
-	var verts: Array[Vector3] = [a0, b1, a1, a0, b0, b1]
+	# Clockwise front-face winding yields +Y outward normals.
+	var verts: Array[Vector3] = [a0, b0, b1, a0, b1, a1]
 	var uvs: Array[Vector2] = [
-		Vector2(u0, 0.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
 		Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0),
+		Vector2(u0, 0.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
 	]
 	for idx in range(verts.size()):
 		st.set_color(col)
@@ -548,18 +640,32 @@ func _emit_road_quad(
 		st.add_vertex(verts[idx])
 
 
+func _emit_colored_quad(
+	st: SurfaceTool,
+	a0: Vector3,
+	a1: Vector3,
+	b0: Vector3,
+	b1: Vector3,
+	col: Color
+) -> void:
+	var verts: Array[Vector3] = [a0, b0, b1, a0, b1, a1]
+	for idx in range(verts.size()):
+		st.set_color(col)
+		st.add_vertex(verts[idx])
+
+
 func _build_road_edge_kit() -> void:
 	var kit := RoadEdgeKit.new()
 	kit.name = "RoadEdgeKit"
 	add_child(kit)
-	kit.build(_waypoints, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height"))
+	kit.build(_waypoints, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height_near"))
 
 
 func _build_foliage_scatter() -> void:
 	var scatter := FoliageScatter.new()
 	scatter.name = "FoliageScatter"
 	add_child(scatter)
-	scatter.build(_route_id, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height"))
+	scatter.build(_route_id, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height_near"))
 
 
 func _build_hero_landmarks() -> void:
@@ -631,9 +737,10 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 		fwd_ahead = flat_dir
 	var curvature: float = flat_dir.cross(fwd_ahead).y
 
-	_cyclist.position = pos
 	if flat_dir.length_squared() > 1e-6:
-		_cyclist.look_at(pos + flat_dir, Vector3.UP)
+		_cyclist.look_at_from_position(pos, pos + flat_dir, Vector3.UP)
+	else:
+		_cyclist.position = pos
 
 	var speed_mps: float = _speed_kmh / 3.6
 	var snapshot: Dictionary = {
@@ -671,9 +778,10 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 		_cam_smooth_pos = _cam_smooth_pos.lerp(desired_pos, alpha)
 		_cam_smooth_look = _cam_smooth_look.lerp(desired_look, alpha)
 
-	_camera.global_position = _cam_smooth_pos
 	if not _cam_smooth_pos.is_equal_approx(_cam_smooth_look):
-		_camera.look_at(_cam_smooth_look, Vector3.UP)
+		_camera.look_at_from_position(_cam_smooth_pos, _cam_smooth_look, Vector3.UP)
+	else:
+		_camera.global_position = _cam_smooth_pos
 	var speed_t: float = clampf((_speed_kmh - MIN_SPEED_KMH) / (MAX_SPEED_KMH - MIN_SPEED_KMH), 0.0, 1.0)
 	_camera.fov = lerpf(_camera.fov, lerpf(BASE_FOV_DEG, MAX_FOV_DEG, speed_t), alpha)
 
@@ -709,6 +817,10 @@ func _sample_pose(dist_m: float) -> Dictionary:
 
 
 func _sample_terrain_height(x: float, z: float) -> float:
+	return _sample_terrain_height_near(x, z, -1.0)
+
+
+func _sample_terrain_height_near(x: float, z: float, dist_hint_m: float) -> float:
 	if not _terrain_grid.is_empty():
 		var w: int = int(_terrain_grid["width"])
 		var h: int = int(_terrain_grid["height"])
@@ -719,15 +831,42 @@ func _sample_terrain_height(x: float, z: float) -> float:
 		var col: int = clampi(int(round((x - ox) / cell)), 0, w - 1)
 		var row: int = clampi(int(round((z - oz) / cell)), 0, h - 1)
 		return heights[row * w + col]
-	if _waypoints.size() < 2:
+	var n: int = _wp_pos_arr.size()
+	if n < 2:
 		return -9999.0
+
+	var seg_count: int = n - 1
+	var lo: int = 0
+	var hi: int = seg_count - 1
+	if dist_hint_m >= 0.0:
+		var center: int = _find_seg_for_distance(dist_hint_m)
+		lo = maxi(0, center - 5)
+		hi = mini(seg_count - 1, center + 5)
+	elif seg_count > 36:
+		# Coarse stride search cuts arbitrary (x, z) lookups from O(N) to ~O(N/12 + 24).
+		var best_coarse_sq: float = INF
+		var best_coarse_i: int = _last_seg_hint
+		var stride: int = 12
+		var ci: int = 0
+		while ci <= seg_count:
+			var cp: Vector3 = _wp_pos_arr[ci]
+			var dx_c: float = x - cp.x
+			var dz_c: float = z - cp.z
+			var d_sq_c: float = dx_c * dx_c + dz_c * dz_c
+			if d_sq_c < best_coarse_sq:
+				best_coarse_sq = d_sq_c
+				best_coarse_i = mini(ci, seg_count - 1)
+			ci += stride
+		lo = maxi(0, best_coarse_i - stride)
+		hi = mini(seg_count - 1, best_coarse_i + stride)
+
 	var best_sq: float = INF
 	var best_y: float = 4.5
 	var best_lat: float = 0.0
 	var best_dist: float = 0.0
-	for i in range(_waypoints.size() - 1):
-		var a: Vector3 = _wp_pos(_waypoints[i])
-		var b: Vector3 = _wp_pos(_waypoints[i + 1])
+	for i in range(lo, hi + 1):
+		var a: Vector3 = _wp_pos_arr[i]
+		var b: Vector3 = _wp_pos_arr[i + 1]
 		var ab_x: float = b.x - a.x
 		var ab_z: float = b.z - a.z
 		var len_sq: float = maxf(ab_x * ab_x + ab_z * ab_z, 1e-4)
@@ -744,8 +883,24 @@ func _sample_terrain_height(x: float, z: float) -> float:
 			var rz: float = ab_x * inv_l
 			best_lat = dx * rx + dz * rz
 			best_y = lerpf(a.y, b.y, t)
-			best_dist = lerpf(float(_waypoints[i].get("distance_m", 0.0)), float(_waypoints[i + 1].get("distance_m", 0.0)), t)
+			best_dist = lerpf(_wp_dist_arr[i], _wp_dist_arr[i + 1], t)
+			_last_seg_hint = i
 	return best_y + _coastal_profile_dy(best_lat, best_dist)
+
+
+func _find_seg_for_distance(dist_m: float) -> int:
+	var lo: int = 0
+	var hi: int = _wp_dist_arr.size() - 2
+	if hi <= 0:
+		return 0
+	var clamped: float = clampf(dist_m, _wp_dist_arr[0], _wp_dist_arr[hi + 1])
+	while lo < hi:
+		var mid: int = (lo + hi) >> 1
+		if _wp_dist_arr[mid + 1] < clamped:
+			lo = mid + 1
+		else:
+			hi = mid
+	return lo
 
 
 func _wp_pos(wp: Dictionary) -> Vector3:
