@@ -1,10 +1,12 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Stylized Mediterranean triplanar coastal terrain shader (ADR-001, ADR-003).
-// Eliminates periodic sin(y) contour stripes by using domain-warped world-space triplanar
-// noise breakup (limestone cliff rock, warm sand/pebble shore, olive/maquis scrub, and
-// dry straw patches). Kept lean for fast PowerVR Mobile Vulkan compile & frame pacing.
+// Stylized Mediterranean triplanar & biome-splat coastal terrain shader (ADR-001, ADR-003).
+// When use_mask_tex is true, blends directly from terrain_mask.png emitted by solride_map_cli:
+//   R = normalized distance from road edge (0 = shoulder gravel, 1 = open terrain)
+//   G = slope steepness from DEM normal (0 = gentle grass, 1 = steep limestone cliff)
+//   B = coastal/water proximity (1 = beach sand & damp shore)
+// Eliminates periodic sin(y) contour stripes via domain-warped world-space noise breakup.
 
 uniform vec4 sand_color : source_color = vec4(0.71, 0.60, 0.44, 1.0);
 uniform vec4 damp_sand_color : source_color = vec4(0.49, 0.40, 0.30, 1.0);
@@ -15,6 +17,14 @@ uniform vec4 cliff_light_color : source_color = vec4(0.65, 0.58, 0.48, 1.0);
 uniform vec4 cliff_warm_color : source_color = vec4(0.55, 0.46, 0.36, 1.0);
 uniform vec4 cliff_dark_color : source_color = vec4(0.35, 0.31, 0.26, 1.0);
 uniform vec4 crevice_color : source_color = vec4(0.21, 0.19, 0.17, 1.0);
+uniform vec4 gravel_color : source_color = vec4(0.54, 0.48, 0.39, 1.0);
+
+uniform bool use_mask_tex = false;
+// Linear data texture (do NOT add source_color hint so Vulkan preserves exact R/G/B weights).
+uniform sampler2D terrain_mask_tex : filter_linear, repeat_disable;
+uniform vec2 terrain_origin_xz = vec2(0.0, 0.0);
+uniform vec2 terrain_span_xz = vec2(1.0, 1.0);
+uniform vec2 terrain_texel_size = vec2(0.0, 0.0);
 
 uniform float sea_level_y : hint_range(-10.0, 10.0) = 0.0;
 uniform float sand_max_height : hint_range(0.5, 25.0) = 4.5;
@@ -79,6 +89,23 @@ void fragment() {
 	float rock_broad = triplanar_noise(warped_pos, n, detail_scale * 0.55, 1.35);
 	float ground_med = value_noise(v_world_pos.xz * detail_scale + vec2(macro * 3.1, -macro * 2.4));
 
+	// Sample optional data-driven biome splat mask emitted by solride_map_cli.
+	float mask_shoulder = clamp(v_shoulder_mask, 0.0, 1.0);
+	float mask_cliff = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.20);
+	float mask_shore = 1.0 - smoothstep(sand_max_height * 0.20, sand_max_height + macro * 2.8, h);
+	if (use_mask_tex) {
+		vec2 uv_raw = clamp((v_world_pos.xz - terrain_origin_xz) / max(terrain_span_xz, vec2(1.0)), vec2(0.0), vec2(1.0));
+		vec2 mask_uv = mix(terrain_texel_size * 0.5, vec2(1.0) - terrain_texel_size * 0.5, uv_raw);
+		vec3 splat = texture(terrain_mask_tex, mask_uv).rgb;
+		// R = 0 right next to road edge (shoulder gravel), R = 1 open terrain.
+		mask_shoulder = 1.0 - smoothstep(0.05, 0.42, splat.r + (ground_med - 0.5) * 0.08);
+		// G = DEM normal slope steepness blended with fine per-fragment normal detail.
+		float combined_cliff = mix(splat.g, smoothstep(cliff_slope_start, cliff_slope_end, slope), 0.35);
+		mask_cliff = smoothstep(0.18, 0.72, combined_cliff + (macro - 0.5) * 0.16);
+		// B = coastal / water proximity mask.
+		mask_shore = clamp(max(splat.b, mask_shore * 0.65), 0.0, 1.0);
+	}
+
 	// Organic limestone rock faces: warped patchy strata & subtle weathering, NO sine bands.
 	float patch_t = smoothstep(0.24, 0.78, mix(macro, rock_broad, 0.55));
 	float warm_t = smoothstep(0.36, 0.76, rock_broad * 0.72 + ground_med * 0.28);
@@ -99,34 +126,31 @@ void fragment() {
 	flat_col = mix(flat_col, dry_grass_color.rgb, dry_patch * 0.68);
 	flat_col *= mix(0.88, 1.07, ground_med);
 
-	// Coastal sand & pebble transition near sea level with smooth waterline darkening.
-	float sand_mask = 1.0 - smoothstep(sand_max_height * 0.20, sand_max_height + macro * 2.8, h);
+	// Coastal sand & pebble transition driven by B mask + smooth waterline darkening.
 	vec3 shore_col = mix(sand_color.rgb, cliff_light_color.rgb * 0.90, smoothstep(0.50, 0.88, ground_med) * 0.42);
 	float damp_mask = 1.0 - smoothstep(0.0, 1.75, h);
 	shore_col = mix(shore_col, damp_sand_color.rgb, damp_mask * 0.74);
-	flat_col = mix(flat_col, shore_col, sand_mask);
+	flat_col = mix(flat_col, shore_col, mask_shore);
 
-	// Slope blend with broad organic noise margin + subtle olive scrub pockets on cliff shelves.
-	float cliff_mask = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.20);
+	// Slope blend with subtle olive scrub pockets on cliff shelves.
 	float cliff_moss = smoothstep(0.52, 0.80, rock_broad) * (1.0 - smoothstep(0.45, 0.82, slope)) * step(2.0, h);
-	vec3 albedo = mix(flat_col, rock_col, cliff_mask);
+	vec3 albedo = mix(flat_col, rock_col, mask_cliff);
 	albedo = mix(albedo, olive_scrub_color.rgb * 0.90, cliff_moss * 0.32);
 
-	// Warm compacted limestone gravel blend along the road shoulder toe.
-	vec3 gravel_col = vec3(0.54, 0.48, 0.39);
-	float shoulder_t = clamp(v_shoulder_mask, 0.0, 1.0);
-	albedo = mix(albedo, gravel_col, shoulder_t * 0.72);
-	albedo *= mix(1.0, 0.82, shoulder_t);
+	// Warm compacted limestone gravel blend along the road shoulder (R mask or vertex fallback).
+	vec3 gravel_varied = gravel_color.rgb * mix(0.92, 1.08, ground_med);
+	albedo = mix(albedo, gravel_varied, mask_shoulder * 0.78);
+	albedo *= mix(1.0, 0.84, mask_shoulder);
 
 	// Non-periodic rock normal breakup (no sinusoidal contour ripples).
-	float b_x = (rock_broad - 0.5) * bump_strength * cliff_mask;
-	float b_y = (fracture - 0.45) * bump_strength * 0.42 * cliff_mask;
-	float b_z = (ground_med - 0.5) * bump_strength * 0.75 * cliff_mask;
+	float b_x = (rock_broad - 0.5) * bump_strength * mask_cliff;
+	float b_y = (fracture - 0.45) * bump_strength * 0.42 * mask_cliff;
+	float b_z = (ground_med - 0.5) * bump_strength * 0.75 * mask_cliff;
 	vec3 perturbed_world = normalize(n + vec3(b_x, b_y, b_z));
 	vec3 perturbed_view = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
-	NORMAL = normalize(mix(NORMAL, perturbed_view, mix(0.10, 0.48, cliff_mask)));
+	NORMAL = normalize(mix(NORMAL, perturbed_view, mix(0.10, 0.48, mask_cliff)));
 
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
-	ROUGHNESS = mix(0.92, 0.82, cliff_mask * cavity_ao);
-	SPECULAR = mix(0.09, 0.14, cliff_mask);
+	ROUGHNESS = mix(0.92, 0.82, mask_cliff * cavity_ao);
+	SPECULAR = mix(0.09, 0.14, mask_cliff);
 }

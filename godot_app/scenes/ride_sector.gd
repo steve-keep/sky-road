@@ -33,6 +33,11 @@ var _wp_grade_arr: PackedFloat32Array = PackedFloat32Array()
 var _last_seg_hint: int = 0
 var _total_length_m: float = 0.0
 var _terrain_grid: Dictionary = {}
+var _terrain_mask_img: Image = null
+var _terrain_mask_tex: ImageTexture = null
+var _terrain_bounds: Dictionary = {}
+var _sector_world: Dictionary = {}
+var _plugin_resolver: MallorcaPluginResolver = null
 
 var _terrain_shader: Shader = null
 var _road_shader: Shader = null
@@ -128,7 +133,18 @@ func _run_staged_load() -> void:
 	t0 = Time.get_ticks_usec()
 	_build_hero_landmarks()
 	var t_landmarks_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
-	_safe_log("INFO", "PERF", "foliage_scatter=" + ("%.1f" % t_foliage_ms) + "ms hero_landmarks=" + ("%.1f" % t_landmarks_ms) + "ms")
+	t0 = Time.get_ticks_usec()
+	var world_stats: Dictionary = _build_sector_world_features()
+	var t_world_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	_safe_log(
+		"INFO",
+		"PERF",
+		"foliage_scatter=" + ("%.1f" % t_foliage_ms)
+		+ "ms hero_landmarks=" + ("%.1f" % t_landmarks_ms)
+		+ "ms sector_world=" + ("%.1f" % t_world_ms)
+		+ "ms bld=" + str(world_stats.get("buildings", 0))
+		+ " bar=" + str(world_stats.get("barriers", 0))
+	)
 	await get_tree().process_frame
 
 	_set_loading_progress(94.0, "Warming up cyclist & HUD...")
@@ -154,9 +170,17 @@ func _run_staged_load() -> void:
 
 
 func _preload_shared_assets() -> void:
-	_terrain_shader = preload(TERRAIN_SHADER_PATH)
-	_road_shader = preload(ROAD_SHADER_PATH)
-	_ocean_shader = preload(OCEAN_SHADER_PATH)
+	var active_plugin: String = str(ProjectSettings.get_meta("solride_active_plugin", "mallorca_base"))
+	_plugin_resolver = MallorcaPluginResolver.new(active_plugin)
+	_terrain_shader = _plugin_resolver.resolve_shader("terrain", "coastal_terrain.gdshader", TERRAIN_SHADER_PATH)
+	if _terrain_shader == null:
+		_terrain_shader = preload(TERRAIN_SHADER_PATH)
+	_road_shader = _plugin_resolver.resolve_shader("terrain", "stylized_road.gdshader", ROAD_SHADER_PATH)
+	if _road_shader == null:
+		_road_shader = preload(ROAD_SHADER_PATH)
+	_ocean_shader = _plugin_resolver.resolve_shader("atmosphere", "mediterranean_ocean.gdshader", OCEAN_SHADER_PATH)
+	if _ocean_shader == null:
+		_ocean_shader = preload(OCEAN_SHADER_PATH)
 	_shoulder_mat = StandardMaterial3D.new()
 	_shoulder_mat.vertex_color_use_as_albedo = true
 	_shoulder_mat.vertex_color_is_srgb = true
@@ -294,6 +318,35 @@ func _load_sector_data() -> void:
 	var terrain_path: String = "res://routes/%s/terrain_height.bin" % _route_id
 	if FileAccess.file_exists(terrain_path):
 		_terrain_grid = _parse_srht_binary(terrain_path)
+		if not _terrain_grid.is_empty():
+			var w: int = int(_terrain_grid["width"])
+			var h: int = int(_terrain_grid["height"])
+			var cell: float = float(_terrain_grid["cell_size"])
+			_terrain_bounds = {
+				"origin_x": float(_terrain_grid["origin_x"]),
+				"origin_z": float(_terrain_grid["origin_z"]),
+				"span_x": maxf(float(w - 1) * cell, 1.0),
+				"span_z": maxf(float(h - 1) * cell, 1.0),
+				"width": w,
+				"height": h,
+			}
+
+	var mask_path: String = "res://routes/%s/terrain_mask.png" % _route_id
+	if FileAccess.file_exists(mask_path):
+		var png_bytes: PackedByteArray = FileAccess.get_file_as_bytes(mask_path)
+		if png_bytes.size() > 8:
+			var img := Image.new()
+			if img.load_png_from_buffer(png_bytes) == OK:
+				_terrain_mask_img = img
+				_terrain_mask_tex = ImageTexture.create_from_image(img)
+
+	var world_path: String = "res://routes/%s/sector_world.json" % _route_id
+	if FileAccess.file_exists(world_path):
+		var wf := FileAccess.open(world_path, FileAccess.READ)
+		if wf != null:
+			var wp: Variant = JSON.parse_string(wf.get_as_text())
+			if wp is Dictionary:
+				_sector_world = wp as Dictionary
 
 
 func _load_fallback_profile() -> void:
@@ -510,6 +563,22 @@ func _build_terrain_mesh() -> void:
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
 	mat.shader = _terrain_shader if _terrain_shader != null else preload(TERRAIN_SHADER_PATH)
+	if _terrain_mask_tex != null and not _terrain_bounds.is_empty():
+		var mw: float = maxf(float(_terrain_bounds.get("width", 1)), 1.0)
+		var mh: float = maxf(float(_terrain_bounds.get("height", 1)), 1.0)
+		mat.set_shader_parameter("use_mask_tex", true)
+		mat.set_shader_parameter("terrain_mask_tex", _terrain_mask_tex)
+		mat.set_shader_parameter(
+			"terrain_origin_xz",
+			Vector2(float(_terrain_bounds["origin_x"]), float(_terrain_bounds["origin_z"]))
+		)
+		mat.set_shader_parameter(
+			"terrain_span_xz",
+			Vector2(float(_terrain_bounds["span_x"]), float(_terrain_bounds["span_z"]))
+		)
+		mat.set_shader_parameter("terrain_texel_size", Vector2(1.0 / mw, 1.0 / mh))
+	else:
+		mat.set_shader_parameter("use_mask_tex", false)
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.name = "CoastalTerrain"
 	mesh_inst.mesh = st.commit()
@@ -565,6 +634,8 @@ func _build_road_ribbon() -> void:
 	var dash := Color("#E5B454")
 	var gravel_top := Color("#9A8E7A")
 	var gravel_outer := Color("#786D5B")
+	var skirt_dark := Color("#5B5346")
+	var skirt_drop := Vector3(0.0, -2.0, 0.0)
 
 	for i in range(_waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(_waypoints[i])
@@ -585,7 +656,8 @@ func _build_road_ribbon() -> void:
 			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
 
 		# Continuous shoulder apron starts tucked under the asphalt edge (-0.04m) and slopes
-		# past both walls/guardrails (-0.58m) so curved joints never expose sky or ocean.
+		# past both walls/guardrails (-0.58m), anchored by a vertical -2.0m downward skirt ribbon
+		# along both outer edges so terrain seams or blue ocean triangles never peek through.
 		var under_off: float = ROAD_HALF_W - 0.14
 		var edge_off: float = ROAD_HALF_W + 0.08
 		var mid_off: float = ROAD_HALF_W + 1.12
@@ -594,14 +666,18 @@ func _build_road_ribbon() -> void:
 		var y_edge := Vector3(0.0, -0.012, 0.0)
 		var y_mid := Vector3(0.0, -0.07, 0.0)
 		var y_out := Vector3(0.0, -0.58, 0.0)
-		# Left inland apron
+		# Left inland apron + downward skirt (outward normal points -right)
 		_emit_colored_quad(shoulder_st, a - right * edge_off + y_edge, a - right * under_off + y_under, b - right * edge_off + y_edge, b - right * under_off + y_under, gravel_top)
 		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * edge_off + y_edge, b - right * mid_off + y_mid, b - right * edge_off + y_edge, gravel_top)
 		_emit_colored_quad(shoulder_st, a - right * out_off + y_out, a - right * mid_off + y_mid, b - right * out_off + y_out, b - right * mid_off + y_mid, gravel_outer)
-		# Right coastal apron
+		_emit_colored_quad_oriented(shoulder_st, a - right * edge_off + skirt_drop, b - right * edge_off + skirt_drop, a - right * edge_off + y_edge, b - right * edge_off + y_edge, -right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a - right * out_off + skirt_drop, b - right * out_off + skirt_drop, a - right * out_off + y_out, b - right * out_off + y_out, -right, skirt_dark)
+		# Right coastal apron + downward skirt (outward normal points +right)
 		_emit_colored_quad(shoulder_st, a + right * under_off + y_under, a + right * edge_off + y_edge, b + right * under_off + y_under, b + right * edge_off + y_edge, gravel_top)
 		_emit_colored_quad(shoulder_st, a + right * edge_off + y_edge, a + right * mid_off + y_mid, b + right * edge_off + y_edge, b + right * mid_off + y_mid, gravel_top)
 		_emit_colored_quad(shoulder_st, a + right * mid_off + y_mid, a + right * out_off + y_out, b + right * mid_off + y_mid, b + right * out_off + y_out, gravel_outer)
+		_emit_colored_quad_oriented(shoulder_st, a + right * edge_off + skirt_drop, b + right * edge_off + skirt_drop, a + right * edge_off + y_edge, b + right * edge_off + y_edge, right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a + right * out_off + skirt_drop, b + right * out_off + skirt_drop, a + right * out_off + y_out, b + right * out_off + y_out, right, skirt_dark)
 
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
@@ -658,6 +734,26 @@ func _emit_colored_quad(
 		st.add_vertex(verts[idx])
 
 
+func _emit_colored_quad_oriented(
+	st: SurfaceTool,
+	a0: Vector3,
+	b0: Vector3,
+	a1: Vector3,
+	b1: Vector3,
+	desired_normal: Vector3,
+	col: Color
+) -> void:
+	var n: Vector3 = (b1 - a0).cross(b0 - a0)
+	var verts: Array[Vector3]
+	if n.dot(desired_normal) >= 0.0:
+		verts = [a0, b0, b1, a0, b1, a1]
+	else:
+		verts = [a0, b1, b0, a0, a1, b1]
+	for idx in range(verts.size()):
+		st.set_color(col)
+		st.add_vertex(verts[idx])
+
+
 func _build_road_edge_kit() -> void:
 	var kit := RoadEdgeKit.new()
 	kit.name = "RoadEdgeKit"
@@ -669,14 +765,43 @@ func _build_foliage_scatter() -> void:
 	var scatter := FoliageScatter.new()
 	scatter.name = "FoliageScatter"
 	add_child(scatter)
-	scatter.build(_route_id, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height_near"))
+	var zones_var: Variant = _sector_world.get("zones", [])
+	var zones: Array = zones_var as Array if zones_var is Array else []
+	scatter.build(
+		_route_id,
+		_total_length_m,
+		Callable(self, "_sample_pose"),
+		Callable(self, "_sample_terrain_height_near"),
+		zones,
+		_terrain_mask_img,
+		_terrain_bounds,
+		_plugin_resolver
+	)
 
 
 func _build_hero_landmarks() -> void:
 	var landmarks := HeroLandmarks.new()
 	landmarks.name = "HeroLandmarks"
 	add_child(landmarks)
-	landmarks.build(_route_id, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height"))
+	var lm_var: Variant = _sector_world.get("landmarks", [])
+	var world_landmarks: Array = lm_var as Array if lm_var is Array else []
+	landmarks.build(
+		_route_id,
+		_total_length_m,
+		Callable(self, "_sample_pose"),
+		Callable(self, "_sample_terrain_height"),
+		world_landmarks,
+		_plugin_resolver
+	)
+
+
+func _build_sector_world_features() -> Dictionary:
+	if _sector_world.is_empty():
+		return {"buildings": 0, "barriers": 0}
+	var builder := SectorWorldBuilder.new()
+	builder.name = "SectorWorldFeatures"
+	add_child(builder)
+	return builder.build(_sector_world, Callable(self, "_sample_terrain_height"), _plugin_resolver)
 
 
 func _build_cyclist() -> void:

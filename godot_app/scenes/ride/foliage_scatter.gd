@@ -10,12 +10,21 @@ const TREE_CLEARANCE_M: float = 9.0
 const WIND_SHADER_PATH: String = "res://shaders/foliage_wind.gdshader"
 
 
-func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain_fn: Callable) -> void:
+func build(
+	route_id: String,
+	total_length_m: float,
+	sample_fn: Callable,
+	terrain_fn: Callable,
+	zones: Array = [],
+	terrain_mask_img: Image = null,
+	terrain_bounds: Dictionary = {},
+	plugin_resolver: MallorcaPluginResolver = null
+) -> void:
 	if total_length_m < 20.0:
 		return
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(abs(route_id.hash())) + 1337
+	var route_seed: int = int(abs(route_id.hash())) + 1337
+	var zone_cache: Array[Dictionary] = _build_zone_cache(zones)
 
 	var olive_xf: Array[Transform3D] = []
 	var olive_c: Array[Color] = []
@@ -44,108 +53,149 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 
 		for attempt in range(5):
+			var base_h: int = _world_hash(pos.x + float(attempt) * 1.37, pos.z - float(attempt) * 1.91, route_seed)
 			var side: float = -1.0 if (attempt < 2) else 1.0
-			var dist_out: float = rng.randf_range(ROAD_CLEARANCE_M, 40.0)
-			var jitter_fwd: float = rng.randf_range(-5.5, 5.5)
+			var dist_out: float = lerpf(ROAD_CLEARANCE_M, 40.0, _hash_01(base_h, 1))
+			var jitter_fwd: float = lerpf(-5.5, 5.5, _hash_01(base_h, 2))
 			var wx: float = pos.x + right.x * (side * dist_out) + fwd.x * jitter_fwd
 			var wz: float = pos.z + right.z * (side * dist_out) + fwd.z * jitter_fwd
 			var wy: float = float(terrain_fn.call(wx, wz, d))
 			if wy < 1.1 or wy < -9000.0:
 				continue
 
-			var yaw: float = rng.randf_range(0.0, TAU)
-			var phase: float = rng.randf()
-			var roll: float = rng.randf()
+			# Deterministic seed derived from world (x, z) coordinates.
+			var cell_h: int = _world_hash(wx, wz, route_seed)
+			var yaw: float = _hash_01(cell_h, 3) * TAU
+			var phase: float = _hash_01(cell_h, 4)
+			var roll: float = _hash_01(cell_h, 5)
+			var scale_u: float = _hash_01(cell_h, 6)
+			var tilt_u: float = _hash_01(cell_h, 7)
+			var tilt_v: float = _hash_01(cell_h, 8)
 
-			if side > 0.0 and wy < 8.5 and dist_out >= TREE_CLEARANCE_M and roll < 0.16:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.34 and float(fp["drop"]) <= 0.85:
-					var sc: float = rng.randf_range(0.86, 1.28)
-					var seat_y: float = float(fp["min_y"]) - 0.34
-					palm_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					palm_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif side < 0.0 and dist_out >= TREE_CLEARANCE_M and roll < 0.20:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.65, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 1.05:
-					var sc: float = rng.randf_range(0.88, 1.42)
-					var seat_y: float = float(fp["min_y"]) - 0.38
-					pine_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					pine_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif dist_out >= TREE_CLEARANCE_M and roll < 0.30:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.38 and float(fp["drop"]) <= 0.78:
-					var sc: float = rng.randf_range(0.86, 1.34)
-					var seat_y: float = float(fp["min_y"]) - 0.32
-					cypress_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					cypress_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif dist_out >= TREE_CLEARANCE_M + 0.8 and roll < 0.48:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.55, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 0.95:
-					var sc: float = rng.randf_range(0.82, 1.24)
-					var seat_y: float = float(fp["min_y"]) - 0.34
-					olive_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					olive_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif roll < 0.62:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.44 and float(fp["drop"]) <= 0.72:
-					var sc: float = rng.randf_range(0.76, 1.38)
-					var seat_y: float = float(fp["min_y"]) - 0.32
-					var tilt_x: float = rng.randf_range(-0.14, 0.14)
-					var tilt_z: float = rng.randf_range(-0.14, 0.14)
-					var b: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt_x) * Basis(Vector3.BACK, tilt_z)
-					boulder_xf.append(Transform3D(b.scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-			elif roll < 0.78:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.85, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.48 and float(fp["drop"]) <= 0.70:
-					var sc: float = rng.randf_range(0.78, 1.32)
-					var seat_y: float = float(fp["min_y"]) - 0.12
-					scrub_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					scrub_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif roll < 0.92:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.55, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.50:
-					var sc: float = rng.randf_range(0.75, 1.30)
-					var seat_y: float = float(fp["min_y"]) - 0.08
-					grass_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					grass_c.append(Color(phase, 0.0, 0.0, 1.0))
-			elif dist_out < 16.0:
-				var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.45, d, wy)
-				if bool(fp["valid"]) and float(fp["slope"]) <= 0.46:
-					var sc: float = rng.randf_range(0.80, 1.25)
-					var seat_y: float = float(fp["min_y"]) - 0.06
-					poppy_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
-					poppy_c.append(Color(phase, 0.0, 0.0, 1.0))
+			# Optional biome mask rejection (R=dist from road, G=slope steepness, B=water proximity).
+			var mask_col: Color = _sample_mask(terrain_mask_img, terrain_bounds, wx, wz)
+			var has_mask: bool = terrain_mask_img != null and not terrain_bounds.is_empty()
+			if has_mask and mask_col.r < 0.25:
+				continue
+			if has_mask and mask_col.g > 0.78:
+				continue
+			var near_water: bool = has_mask and mask_col.b > 0.82
+			var steep_cliff: bool = has_mask and mask_col.g > 0.62
+
+			# Optional zone bias from sector_world.json polygons.
+			var zone_kind: String = _find_zone_kind(zone_cache, wx, wz)
+			if zone_kind == "residential" and roll < 0.78:
+				continue
+
+			var species: String = _pick_species(
+				zone_kind,
+				side,
+				wy,
+				dist_out,
+				roll,
+				near_water,
+				steep_cliff
+			)
+			if species == "none":
+				continue
+
+			match species:
+				"palm":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.34 and float(fp["drop"]) <= 0.85:
+						var sc: float = lerpf(0.86, 1.28, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.34
+						palm_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						palm_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"pine":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.65, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 1.05:
+						var sc: float = lerpf(0.88, 1.42, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.38
+						pine_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						pine_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"cypress":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.38 and float(fp["drop"]) <= 0.78:
+						var sc: float = lerpf(0.86, 1.34, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.32
+						cypress_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						cypress_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"olive":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.55, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 0.95:
+						var sc: float = lerpf(0.82, 1.24, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.34
+						olive_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						olive_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"boulder":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.44 and float(fp["drop"]) <= 0.72:
+						var sc: float = lerpf(0.76, 1.38, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.32
+						var tilt_x: float = lerpf(-0.14, 0.14, tilt_u)
+						var tilt_z: float = lerpf(-0.14, 0.14, tilt_v)
+						var b: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt_x) * Basis(Vector3.BACK, tilt_z)
+						boulder_xf.append(Transform3D(b.scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+				"scrub":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.85, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.48 and float(fp["drop"]) <= 0.70:
+						var sc: float = lerpf(0.78, 1.32, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.12
+						scrub_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						scrub_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"grass":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.55, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.50:
+						var sc: float = lerpf(0.75, 1.30, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.08
+						grass_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						grass_c.append(Color(phase, 0.0, 0.0, 1.0))
+				"poppy":
+					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.45, d, wy)
+					if bool(fp["valid"]) and float(fp["slope"]) <= 0.46:
+						var sc: float = lerpf(0.80, 1.25, scale_u)
+						var seat_y: float = float(fp["min_y"]) - 0.06
+						poppy_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
+						poppy_c.append(Color(phase, 0.0, 0.0, 1.0))
 
 		# Budget-safe opening cliff-toe storytelling accents (0 extra draw calls): boulders,
 		# maquis scrub, and red poppies hugging the lower left cliff toe and right verge.
 		if d < 520.0:
+			var toe_seed: int = _world_hash(pos.x, pos.z, route_seed + 91)
 			var toe_side: float = -1.0 if (int(d) % 2 == 0) else 1.0
-			var toe_off: float = rng.randf_range(5.8, 8.8) if toe_side < 0.0 else rng.randf_range(5.9, 9.2)
-			var tx: float = pos.x + right.x * (toe_side * toe_off) + fwd.x * rng.randf_range(-4.0, 4.0)
-			var tz: float = pos.z + right.z * (toe_side * toe_off) + fwd.z * rng.randf_range(-4.0, 4.0)
+			var toe_off: float = lerpf(5.8, 8.8, _hash_01(toe_seed, 1)) if toe_side < 0.0 else lerpf(5.9, 9.2, _hash_01(toe_seed, 1))
+			var tx: float = pos.x + right.x * (toe_side * toe_off) + fwd.x * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
+			var tz: float = pos.z + right.z * (toe_side * toe_off) + fwd.z * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
 			var ty: float = float(terrain_fn.call(tx, tz, d))
 			if ty >= 1.1 and ty > -9000.0:
-				var tyaw: float = rng.randf_range(0.0, TAU)
-				var tphase: float = rng.randf()
-				var troll: float = rng.randf()
+				var th: int = _world_hash(tx, tz, route_seed + 193)
+				var tyaw: float = _hash_01(th, 3) * TAU
+				var tphase: float = _hash_01(th, 4)
+				var troll: float = _hash_01(th, 5)
+				var tsc: float = _hash_01(th, 6)
 				var tfp: Dictionary = _sample_footprint(terrain_fn, tx, tz, 0.72, d, ty)
 				if bool(tfp["valid"]) and float(tfp["slope"]) <= 0.56:
 					if troll < 0.36:
-						var bsc: float = rng.randf_range(0.68, 1.18)
-						var bb: Basis = Basis(Vector3.UP, tyaw) * Basis(Vector3.RIGHT, rng.randf_range(-0.12, 0.12))
+						var bsc: float = lerpf(0.68, 1.18, tsc)
+						var bb: Basis = Basis(Vector3.UP, tyaw) * Basis(Vector3.RIGHT, lerpf(-0.12, 0.12, _hash_01(th, 7)))
 						boulder_xf.append(Transform3D(bb.scaled(Vector3.ONE * bsc), Vector3(tx, float(tfp["min_y"]) - 0.34, tz)))
 					elif troll < 0.72:
-						var ssc: float = rng.randf_range(0.75, 1.24)
+						var ssc: float = lerpf(0.75, 1.24, tsc)
 						scrub_xf.append(Transform3D(Basis(Vector3.UP, tyaw).scaled(Vector3.ONE * ssc), Vector3(tx, float(tfp["min_y"]) - 0.14, tz)))
 						scrub_c.append(Color(tphase, 0.0, 0.0, 1.0))
 					else:
-						var psc: float = rng.randf_range(0.85, 1.32)
+						var psc: float = lerpf(0.85, 1.32, tsc)
 						poppy_xf.append(Transform3D(Basis(Vector3.UP, tyaw).scaled(Vector3.ONE * psc), Vector3(tx, float(tfp["min_y"]) - 0.06, tz)))
 						poppy_c.append(Color(tphase, 0.0, 0.0, 1.0))
 
 		d += 12.5 if d < 700.0 else 24.0
 
-	var wind_shader: Shader = preload(WIND_SHADER_PATH)
+	var wind_shader: Shader = null
+	if plugin_resolver != null:
+		wind_shader = plugin_resolver.resolve_shader("props", "foliage_wind.gdshader", WIND_SHADER_PATH)
+	if wind_shader == null:
+		wind_shader = preload(WIND_SHADER_PATH)
 	if not olive_xf.is_empty():
 		var m: ArrayMesh = _build_olive_mesh()
 		add_child(_make_instanced("OliveTrees", m, _wind_mat(wind_shader, 0.05, 1.15), olive_xf, olive_c))
@@ -173,6 +223,160 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 	if not poppy_xf.is_empty():
 		var m: ArrayMesh = _build_poppy_patch_mesh()
 		add_child(_make_instanced("MallorcaPoppies", m, _wind_mat(wind_shader, 0.12, 2.4), poppy_xf, poppy_c))
+
+
+func _pick_species(
+	zone_kind: String,
+	side: float,
+	wy: float,
+	dist_out: float,
+	roll: float,
+	near_water: bool,
+	steep_cliff: bool
+) -> String:
+	if steep_cliff:
+		return "boulder" if roll < 0.45 else "none"
+	if near_water:
+		if dist_out >= TREE_CLEARANCE_M and roll < 0.35:
+			return "palm"
+		if roll < 0.65:
+			return "grass"
+		return "none"
+
+	match zone_kind:
+		"wood":
+			if dist_out >= TREE_CLEARANCE_M:
+				if roll < 0.42:
+					return "pine"
+				if roll < 0.70:
+					return "olive"
+				if roll < 0.85:
+					return "cypress"
+			return "scrub"
+		"scrub":
+			if roll < 0.46:
+				return "scrub"
+			if roll < 0.74:
+				return "boulder"
+			if roll < 0.92:
+				return "grass"
+			return "poppy" if dist_out < 18.0 else "none"
+		"farmland", "vineyard":
+			if dist_out >= TREE_CLEARANCE_M + 0.8 and roll < 0.45:
+				return "olive"
+			if roll < 0.78:
+				return "grass"
+			if roll < 0.92 and dist_out < 20.0:
+				return "poppy"
+			return "none"
+		"beach":
+			if dist_out >= TREE_CLEARANCE_M and roll < 0.40:
+				return "palm"
+			if roll < 0.78:
+				return "grass"
+			return "none"
+		"cliff":
+			return "boulder" if roll < 0.65 else "none"
+		"residential":
+			if dist_out >= TREE_CLEARANCE_M and roll < 0.55:
+				return "cypress"
+			return "olive" if dist_out >= TREE_CLEARANCE_M else "none"
+		_:
+			if side > 0.0 and wy < 8.5 and dist_out >= TREE_CLEARANCE_M and roll < 0.16:
+				return "palm"
+			if side < 0.0 and dist_out >= TREE_CLEARANCE_M and roll < 0.20:
+				return "pine"
+			if dist_out >= TREE_CLEARANCE_M and roll < 0.30:
+				return "cypress"
+			if dist_out >= TREE_CLEARANCE_M + 0.8 and roll < 0.48:
+				return "olive"
+			if roll < 0.62:
+				return "boulder"
+			if roll < 0.78:
+				return "scrub"
+			if roll < 0.92:
+				return "grass"
+			if dist_out < 16.0:
+				return "poppy"
+			return "none"
+
+
+func _world_hash(wx: float, wz: float, seed_val: int) -> int:
+	var ix: int = int(round(wx * 2.0)) & 0xFFFFF
+	var iz: int = int(round(wz * 2.0)) & 0xFFFFF
+	var h: int = (ix * 374761393 + iz * 668265263 + (seed_val & 0xFFFFF) * 1442695041) & 0x7FFFFFFF
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
+	return (h ^ (h >> 16)) & 0x7FFFFFFF
+
+
+func _hash_01(base_h: int, salt: int) -> float:
+	var h: int = ((base_h ^ (salt * 2246822519)) & 0x7FFFFFFF)
+	h = (h * 3266489917) & 0x7FFFFFFF
+	h = (h ^ (h >> 15)) & 0x7FFFFFFF
+	return float(h & 0x7FFFFF) / float(0x800000)
+
+
+func _sample_mask(img: Image, bounds: Dictionary, wx: float, wz: float) -> Color:
+	if img == null or bounds.is_empty():
+		return Color(1.0, 0.0, 0.0, 1.0)
+	var ox: float = float(bounds.get("origin_x", 0.0))
+	var oz: float = float(bounds.get("origin_z", 0.0))
+	var span_x: float = maxf(float(bounds.get("span_x", 1.0)), 1.0)
+	var span_z: float = maxf(float(bounds.get("span_z", 1.0)), 1.0)
+	var u: float = clampf((wx - ox) / span_x, 0.0, 1.0)
+	var v: float = clampf((wz - oz) / span_z, 0.0, 1.0)
+	var px: int = clampi(int(round(u * float(img.get_width() - 1))), 0, img.get_width() - 1)
+	var py: int = clampi(int(round(v * float(img.get_height() - 1))), 0, img.get_height() - 1)
+	return img.get_pixel(px, py)
+
+
+func _build_zone_cache(zones: Array) -> Array[Dictionary]:
+	var cache: Array[Dictionary] = []
+	for item in zones:
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = item
+		var poly_var: Variant = entry.get("polygon", [])
+		if not (poly_var is Array):
+			continue
+		var pts := PackedVector2Array()
+		var min_x: float = INF
+		var min_z: float = INF
+		var max_x: float = -INF
+		var max_z: float = -INF
+		for raw_pt in poly_var:
+			if raw_pt is Array and (raw_pt as Array).size() >= 2:
+				var a: Array = raw_pt as Array
+				var px: float = float(a[0])
+				var pz: float = float(a[1])
+				pts.append(Vector2(px, pz))
+				min_x = minf(min_x, px)
+				min_z = minf(min_z, pz)
+				max_x = maxf(max_x, px)
+				max_z = maxf(max_z, pz)
+		if pts.size() >= 3:
+			cache.append({
+				"kind": str(entry.get("kind", "")),
+				"poly": pts,
+				"min_x": min_x,
+				"min_z": min_z,
+				"max_x": max_x,
+				"max_z": max_z,
+			})
+	return cache
+
+
+func _find_zone_kind(zone_cache: Array[Dictionary], wx: float, wz: float) -> String:
+	if zone_cache.is_empty():
+		return ""
+	var pt := Vector2(wx, wz)
+	for z in zone_cache:
+		if wx < float(z["min_x"]) or wx > float(z["max_x"]) or wz < float(z["min_z"]) or wz > float(z["max_z"]):
+			continue
+		var poly: PackedVector2Array = z["poly"]
+		if Geometry2D.is_point_in_polygon(pt, poly):
+			return str(z["kind"])
+	return ""
 
 
 func _sample_footprint(terrain_fn: Callable, wx: float, wz: float, radius: float, dist_hint_m: float, hc: float) -> Dictionary:

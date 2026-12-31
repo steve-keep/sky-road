@@ -10,10 +10,26 @@ class_name HeroLandmarks
 var _windmill_sails: Array[Node3D] = []
 
 
-func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain_fn: Callable) -> void:
+func build(
+	route_id: String,
+	total_length_m: float,
+	sample_fn: Callable,
+	terrain_fn: Callable,
+	world_landmarks: Array = [],
+	plugin_resolver: MallorcaPluginResolver = null
+) -> void:
 	if total_length_m < 40.0:
 		return
 
+	# Priority 1: data-driven OSM landmarks extracted into sector_world.json at DEM [x, y, z].
+	if not world_landmarks.is_empty():
+		for item in world_landmarks:
+			if item is Dictionary:
+				_place_world_landmark(item as Dictionary, sample_fn, plugin_resolver)
+		if get_child_count() > 0:
+			return
+
+	# Priority 2: optional legacy landmarks.json manifest.
 	var manifest_path: String = "res://routes/%s/landmarks.json" % route_id
 	if FileAccess.file_exists(manifest_path):
 		var file := FileAccess.open(manifest_path, FileAccess.READ)
@@ -26,18 +42,56 @@ func build(route_id: String, total_length_m: float, sample_fn: Callable, terrain
 				if get_child_count() > 0:
 					return
 
-	# Place landmarks at metric offsets visible from the start camera and along the coastal sightline
-	# instead of percentage-of-route offsets that pushed them miles beyond the 900 m fog plane.
+	# Fallback preview landmarks when no sector_world.json or landmarks.json is bundled.
 	_try_place(92.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
 	_try_place(190.0, total_length_m, 26.0, "watchtower", sample_fn, terrain_fn)
 	_try_place(315.0, total_length_m, -28.0, "villa", sample_fn, terrain_fn)
 	_try_place(510.0, total_length_m, 44.0, "village", sample_fn, terrain_fn)
 
-	# Add repeating distant landmarks along longer routes so sightlines stay rich past the intro.
 	if total_length_m > 1100.0:
 		_try_place(860.0, total_length_m, -30.0, "watchtower", sample_fn, terrain_fn)
 	if total_length_m > 1700.0:
 		_try_place(1320.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
+
+
+func _place_world_landmark(
+	entry: Dictionary,
+	sample_fn: Callable,
+	plugin_resolver: MallorcaPluginResolver
+) -> void:
+	var pos_var: Variant = entry.get("position", [])
+	if not (pos_var is Array) or (pos_var as Array).size() < 3:
+		return
+	var p: Array = pos_var as Array
+	var spawn_pos := Vector3(float(p[0]), float(p[1]) - 2.4, float(p[2]))
+	var kind: String = str(entry.get("kind", "tower"))
+
+	var node: Node3D = null
+	if plugin_resolver != null:
+		var packed: PackedScene = plugin_resolver.resolve_scene("props", "landmark_%s.tscn" % kind)
+		if packed != null:
+			var inst: Node = packed.instantiate()
+			if inst is Node3D:
+				node = inst as Node3D
+
+	if node == null:
+		match kind:
+			"windmill":
+				node = _build_windmill()
+			"tower", "watchtower":
+				node = _build_coastal_watchtower()
+			"village":
+				node = _build_coastal_village()
+			_:
+				node = _build_hillside_villa()
+
+	var road_start: Dictionary = sample_fn.call(0.0)
+	var look_target := Vector3(float(road_start.get("x", 0.0)), spawn_pos.y, float(road_start.get("z", 0.0)))
+	if not spawn_pos.is_equal_approx(look_target):
+		node.look_at_from_position(spawn_pos, look_target, Vector3.UP)
+	else:
+		node.position = spawn_pos
+	add_child(node)
 
 
 func _try_place(

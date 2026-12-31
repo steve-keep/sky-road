@@ -1,14 +1,25 @@
-//! Local terrain corridor generation, roadbed carving, and `terrain_height.bin` serialization.
+//! Local terrain corridor generation, roadbed carving, `terrain_height.bin` & `terrain_mask.png`.
 
 use crate::dem::DemGrid;
 use crate::projection::{LocalProjection, Point2D};
 use crate::smoothing::SplineWaypoint;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use std::io::Write;
 
 /// Binary magic header for `terrain_height.bin` (`SRHT` v1 little-endian).
 pub const TERRAIN_MAGIC: [u8; 4] = *b"SRHT";
 pub const TERRAIN_VERSION: u32 = 1;
 /// Slight recess under the road ribbon so carved terrain never z-fights or pokes through asphalt.
 pub const ROAD_RECESS_M: f64 = 0.08;
+/// Distance outside the roadbed edge where the red biome-mask channel reaches `1.0`.
+pub const MASK_ROAD_OUTER_M: f64 = 12.0;
+/// Surface-normal slope (`1.0 - normal.y`) where the green mask channel reaches `1.0`.
+pub const MASK_SLOPE_CLIFF: f64 = 0.55;
+/// Coastal elevation ceiling (meters) where the blue water/beach proximity mask begins fading.
+pub const MASK_COAST_MAX_HEIGHT_M: f64 = 4.5;
+/// Height threshold (meters) treated as shoreline/water proximity (`B = 255`).
+pub const MASK_WATER_LEVEL_M: f64 = 0.5;
 
 /// Terrain corridor carving parameters matching Sprint 3 US-M16.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +56,17 @@ pub struct TerrainGrid {
     pub heights: Vec<f32>,
 }
 
+/// Companion packed RGB8 biome mask matching `TerrainGrid` dimensions (`width * height * 3` bytes).
+/// - `R`: normalized distance from road edge (`0` = shoulder gravel, `255` = outer grass/scrub)
+/// - `G`: slope steepness from surface normal (`0` = flat grass, `255` = steep limestone cliff)
+/// - `B`: coastal/water proximity mask (`255` where height <= `0.5m` or adjacent to coastline)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerrainMask {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
 fn nearest_road_point(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64) {
     let mut best_dist_sq = f64::INFINITY;
     let mut best_y = spline[0].y;
@@ -73,6 +95,10 @@ fn nearest_road_point(px: f64, pz: f64, spline: &[SplineWaypoint]) -> (f64, f64)
 fn smoothstep(t: f64) -> f64 {
     let x = t.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+fn to_u8(val: f64) -> u8 {
+    (val.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// Generates a local carved terrain grid around `spline`, flattening roadbed + shoulder blend.
@@ -141,10 +167,165 @@ pub fn build_carved_terrain(
     })
 }
 
+/// Computes the deterministic per-vertex RGB biome mask matching `grid` (`terrain_mask.png`).
+pub fn build_terrain_mask(
+    grid: &TerrainGrid,
+    spline: &[SplineWaypoint],
+    config: &TerrainConfig,
+) -> Result<TerrainMask, String> {
+    if spline.len() < 2 {
+        return Err("Spline must contain at least 2 waypoints to build terrain mask".to_string());
+    }
+    let w = grid.width as usize;
+    let h = grid.height as usize;
+    if w < 2 || h < 2 || grid.heights.len() != w * h {
+        return Err("TerrainGrid dimensions do not match height buffer".to_string());
+    }
+
+    let cell = (grid.cell_size_m as f64).max(1e-4);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+
+    for row in 0..h {
+        let r_up = row.saturating_sub(1);
+        let r_dn = (row + 1).min(h - 1);
+        let dz_span = ((r_dn - r_up).max(1)) as f64 * cell;
+        let gz = grid.origin_z as f64 + row as f64 * cell;
+
+        for col in 0..w {
+            let c_l = col.saturating_sub(1);
+            let c_r = (col + 1).min(w - 1);
+            let dx_span = ((c_r - c_l).max(1)) as f64 * cell;
+            let gx = grid.origin_x as f64 + col as f64 * cell;
+
+            let (dist_to_road, _) = nearest_road_point(gx, gz, spline);
+            let road_dist_norm =
+                smoothstep((dist_to_road - config.road_half_width_m) / MASK_ROAD_OUTER_M);
+
+            let h_l = grid.heights[row * w + c_l] as f64;
+            let h_r = grid.heights[row * w + c_r] as f64;
+            let h_u = grid.heights[r_up * w + col] as f64;
+            let h_d = grid.heights[r_dn * w + col] as f64;
+            let nx = -(h_r - h_l) / dx_span;
+            let nz = -(h_d - h_u) / dz_span;
+            let ny = 1.0_f64;
+            let inv_len = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
+            let slope = 1.0 - (ny * inv_len).clamp(0.0, 1.0);
+            let slope_norm = smoothstep(slope / MASK_SLOPE_CLIFF);
+
+            let elev = grid.heights[row * w + col] as f64;
+            let mut near_water = elev <= MASK_WATER_LEVEL_M;
+            if !near_water {
+                let n_r0 = row.saturating_sub(2);
+                let n_r1 = (row + 2).min(h - 1);
+                let n_c0 = col.saturating_sub(2);
+                let n_c1 = (col + 2).min(w - 1);
+                'coast: for nr in n_r0..=n_r1 {
+                    for nc in n_c0..=n_c1 {
+                        if (grid.heights[nr * w + nc] as f64) <= MASK_WATER_LEVEL_M {
+                            near_water = true;
+                            break 'coast;
+                        }
+                    }
+                }
+            }
+            let coast_norm = if elev <= MASK_WATER_LEVEL_M {
+                1.0
+            } else if near_water {
+                let height_fade = 1.0
+                    - smoothstep(
+                        (elev - MASK_WATER_LEVEL_M)
+                            / (MASK_COAST_MAX_HEIGHT_M - MASK_WATER_LEVEL_M),
+                    );
+                height_fade.max(0.55)
+            } else if elev < MASK_COAST_MAX_HEIGHT_M {
+                1.0 - smoothstep(
+                    (elev - MASK_WATER_LEVEL_M) / (MASK_COAST_MAX_HEIGHT_M - MASK_WATER_LEVEL_M),
+                )
+            } else {
+                0.0
+            };
+
+            rgb.push(to_u8(road_dist_norm));
+            rgb.push(to_u8(slope_norm));
+            rgb.push(to_u8(coast_norm));
+        }
+    }
+
+    Ok(TerrainMask {
+        width: grid.width,
+        height: grid.height,
+        rgb,
+    })
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for &byte in bytes {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg() & 0xedb8_8320;
+            crc = (crc >> 1) ^ mask;
+        }
+    }
+    !crc
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let crc_start = out.len();
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let checksum = crc32(&out[crc_start..]);
+    out.extend_from_slice(&checksum.to_be_bytes());
+}
+
+impl TerrainMask {
+    /// Encodes the RGB8 biome mask as a deterministic standard PNG using `flate2` zlib compression.
+    pub fn to_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        if self.rgb.len() != w * h * 3 {
+            return Err("TerrainMask RGB buffer size does not match dimensions".to_string());
+        }
+
+        let row_bytes = w * 3;
+        let mut raw_scanlines = Vec::with_capacity((row_bytes + 1) * h);
+        for row in 0..h {
+            raw_scanlines.push(0u8); // Filter type 0 (None)
+            let start = row * row_bytes;
+            raw_scanlines.extend_from_slice(&self.rgb[start..start + row_bytes]);
+        }
+
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(&raw_scanlines)
+            .map_err(|e| format!("PNG zlib encode failed: {e}"))?;
+        let idat = encoder
+            .finish()
+            .map_err(|e| format!("PNG zlib finish failed: {e}"))?;
+
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&self.width.to_be_bytes());
+        ihdr.extend_from_slice(&self.height.to_be_bytes());
+        ihdr.push(8); // bit depth
+        ihdr.push(2); // color type: RGB
+        ihdr.push(0); // compression
+        ihdr.push(0); // filter
+        ihdr.push(0); // interlace
+
+        let mut png = Vec::with_capacity(8 + 25 + idat.len() + 24);
+        png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        write_png_chunk(&mut png, b"IHDR", &ihdr);
+        write_png_chunk(&mut png, b"IDAT", &idat);
+        write_png_chunk(&mut png, b"IEND", &[]);
+        Ok(png)
+    }
+}
+
 impl TerrainGrid {
     /// Encodes the grid into the compact `SRHT` v1 little-endian binary format.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(24 + self.heights.len() * 4);
+        let mut out = Vec::with_capacity(28 + self.heights.len() * 4);
         out.extend_from_slice(&TERRAIN_MAGIC);
         out.extend_from_slice(&TERRAIN_VERSION.to_le_bytes());
         out.extend_from_slice(&self.width.to_le_bytes());
@@ -269,5 +450,86 @@ mod tests {
         let decoded = TerrainGrid::from_bytes(&bytes).expect("round-trip decode");
         assert_eq!(decoded, grid);
         assert!(TerrainGrid::from_bytes(b"BAD").is_err());
+    }
+
+    #[test]
+    fn computes_deterministic_biome_mask_and_valid_png() {
+        let cfg = TerrainConfig {
+            buffer_m: 20.0,
+            cell_size_m: 10.0,
+            road_half_width_m: 3.5,
+            shoulder_blend_m: 4.0,
+        };
+        // 5x5 grid: row 0 = sea level (0m), row 2 = road flat (10m), row 4 = steep cliff (35m).
+        let mut heights = Vec::with_capacity(25);
+        for row in 0..5 {
+            let y = match row {
+                0 => 0.0_f32,
+                1 => 2.5,
+                2 => 10.0,
+                3 => 20.0,
+                _ => 35.0,
+            };
+            for _col in 0..5 {
+                heights.push(y);
+            }
+        }
+        let grid = TerrainGrid {
+            width: 5,
+            height: 5,
+            cell_size_m: 10.0,
+            origin_x: -20.0,
+            origin_z: -20.0,
+            heights,
+        };
+        let spline = vec![
+            SplineWaypoint {
+                index: 0,
+                distance_m: 0.0,
+                x: -10.0,
+                y: 10.0,
+                z: 0.0,
+                grade_pct: 0.0,
+            },
+            SplineWaypoint {
+                index: 1,
+                distance_m: 20.0,
+                x: 10.0,
+                y: 10.0,
+                z: 0.0,
+                grade_pct: 0.0,
+            },
+        ];
+
+        let mask_a = build_terrain_mask(&grid, &spline, &cfg).expect("mask A");
+        let mask_b = build_terrain_mask(&grid, &spline, &cfg).expect("mask B");
+        assert_eq!(mask_a, mask_b);
+
+        // Road center (col=2, row=2) -> R must be 0.
+        let road_idx = (2 * 5 + 2) * 3;
+        assert_eq!(mask_a.rgb[road_idx], 0);
+        // Far inland cliff vertex (col=2, row=4) -> R high, G high (steep slope), B = 0.
+        let cliff_idx = (4 * 5 + 2) * 3;
+        assert!(mask_a.rgb[cliff_idx] > 220);
+        assert!(mask_a.rgb[cliff_idx + 1] > 180);
+        assert_eq!(mask_a.rgb[cliff_idx + 2], 0);
+        // Sea-level coastal vertex (col=2, row=0) -> B must be 255.
+        let sea_idx = 2 * 3;
+        assert_eq!(mask_a.rgb[sea_idx + 2], 255);
+
+        // Validate deterministic PNG encoding and CRC32 chunk integrity.
+        let png_a = mask_a.to_png_bytes().expect("png A");
+        let png_b = mask_b.to_png_bytes().expect("png B");
+        assert_eq!(png_a, png_b);
+        assert_eq!(&png_a[0..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(&png_a[12..16], b"IHDR");
+        let w = u32::from_be_bytes([png_a[16], png_a[17], png_a[18], png_a[19]]);
+        let h = u32::from_be_bytes([png_a[20], png_a[21], png_a[22], png_a[23]]);
+        assert_eq!((w, h), (5, 5));
+        assert!(png_a.windows(4).any(|w4| w4 == b"IDAT"));
+        assert_eq!(&png_a[png_a.len() - 8..png_a.len() - 4], b"IEND");
+        let ihdr_crc = crc32(&png_a[12..29]);
+        let stored_crc = u32::from_be_bytes([png_a[29], png_a[30], png_a[31], png_a[32]]);
+        assert_eq!(ihdr_crc, stored_crc);
     }
 }

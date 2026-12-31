@@ -47,6 +47,8 @@ tasks:
     outputs:
       - '/godot_app/routes/coastal_intro/road_spline.json'
       - '/godot_app/routes/coastal_intro/terrain_height.bin'
+      - '/godot_app/routes/coastal_intro/terrain_mask.png'
+      - '/godot_app/routes/coastal_intro/sector_world.json'
     options:
       cache: true
       runInCI: false

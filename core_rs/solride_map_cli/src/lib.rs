@@ -7,12 +7,12 @@ pub mod smoothing;
 pub mod terrain;
 
 use dem::DemGrid;
-use osm_pbf::extract_sector_highway_centerline;
+use osm_pbf::{extract_sector_highway_centerline, extract_sector_world};
 use projection::{resample_polyline, BBox, LocalProjection};
 use smoothing::{build_road_spline, serialize_road_spline_json};
 use std::fs;
 use std::path::Path;
-use terrain::{build_carved_terrain, TerrainConfig};
+use terrain::{build_carved_terrain, build_terrain_mask, TerrainConfig};
 
 pub const DEFAULT_RESAMPLE_INTERVAL_M: f64 = 5.0;
 pub const DEFAULT_MAX_GRADE_PCT: f64 = 25.0;
@@ -39,6 +39,16 @@ impl Default for SectorBuildConfig {
     }
 }
 
+/// Complete offline output bundle emitted for a single sector.
+#[derive(Debug, Clone)]
+pub struct SectorArtifacts {
+    pub road_spline_json: String,
+    pub terrain_height_bin: Vec<u8>,
+    pub terrain_mask_png: Vec<u8>,
+    pub sector_world_json: String,
+    pub waypoint_count: usize,
+}
+
 pub fn cli_banner() -> String {
     format!(
         "solride_map_cli scaffold ({})",
@@ -46,12 +56,12 @@ pub fn cli_banner() -> String {
     )
 }
 
-/// Runs the full US-M14 -> US-M15 -> US-M16 pipeline from in-memory PBF and GeoTIFF bytes.
-pub fn build_sector_artifacts(
+/// Runs the full pipeline emitting spline, SRHT heightfield, biome mask PNG, and world JSON.
+pub fn build_sector_bundle(
     osm_pbf_bytes: &[u8],
     dem_geotiff_bytes: &[u8],
     config: &SectorBuildConfig,
-) -> Result<(String, Vec<u8>, usize), String> {
+) -> Result<SectorArtifacts, String> {
     let dem = DemGrid::from_geotiff_bytes(dem_geotiff_bytes)?;
     let centerline_geo = extract_sector_highway_centerline(osm_pbf_bytes, config.bbox)?;
     let origin = centerline_geo[0];
@@ -69,12 +79,43 @@ pub fn build_sector_artifacts(
     }
 
     let spline = build_road_spline(&resampled, &raw_elevations, config.max_grade_pct)?;
-    let spline_json = serialize_road_spline_json(&spline);
+    let road_spline_json = serialize_road_spline_json(&spline);
     let terrain = build_carved_terrain(&spline, &proj, &dem, &config.terrain)?;
-    Ok((spline_json, terrain.to_bytes(), spline.len()))
+    let terrain_mask = build_terrain_mask(&terrain, &spline, &config.terrain)?;
+    let terrain_mask_png = terrain_mask.to_png_bytes()?;
+    let sector_world = extract_sector_world(
+        osm_pbf_bytes,
+        config.bbox,
+        &proj,
+        &dem,
+        &spline,
+        &config.sector_id,
+    )?;
+
+    Ok(SectorArtifacts {
+        road_spline_json,
+        terrain_height_bin: terrain.to_bytes(),
+        terrain_mask_png,
+        sector_world_json: sector_world.to_json(),
+        waypoint_count: spline.len(),
+    })
 }
 
-/// Reads raw files from disk and writes `road_spline.json` and `terrain_height.bin` to `out_dir`.
+/// Backward-compatible helper returning `(road_spline.json, terrain_height.bin, waypoint_count)`.
+pub fn build_sector_artifacts(
+    osm_pbf_bytes: &[u8],
+    dem_geotiff_bytes: &[u8],
+    config: &SectorBuildConfig,
+) -> Result<(String, Vec<u8>, usize), String> {
+    let bundle = build_sector_bundle(osm_pbf_bytes, dem_geotiff_bytes, config)?;
+    Ok((
+        bundle.road_spline_json,
+        bundle.terrain_height_bin,
+        bundle.waypoint_count,
+    ))
+}
+
+/// Reads raw files from disk and writes all 4 deterministic sector artifacts to `out_dir`.
 pub fn build_sector_to_dir(
     osm_path: &Path,
     dem_path: &Path,
@@ -85,15 +126,21 @@ pub fn build_sector_to_dir(
         fs::read(osm_path).map_err(|e| format!("Failed reading {}: {e}", osm_path.display()))?;
     let dem_bytes =
         fs::read(dem_path).map_err(|e| format!("Failed reading {}: {e}", dem_path.display()))?;
-    let (spline_json, terrain_bytes, count) =
-        build_sector_artifacts(&osm_bytes, &dem_bytes, config)?;
+    let bundle = build_sector_bundle(&osm_bytes, &dem_bytes, config)?;
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("Failed creating {}: {e}", out_dir.display()))?;
-    fs::write(out_dir.join("road_spline.json"), spline_json)
+    fs::write(out_dir.join("road_spline.json"), bundle.road_spline_json)
         .map_err(|e| format!("Failed writing road_spline.json: {e}"))?;
-    fs::write(out_dir.join("terrain_height.bin"), terrain_bytes)
-        .map_err(|e| format!("Failed writing terrain_height.bin: {e}"))?;
-    Ok(count)
+    fs::write(
+        out_dir.join("terrain_height.bin"),
+        bundle.terrain_height_bin,
+    )
+    .map_err(|e| format!("Failed writing terrain_height.bin: {e}"))?;
+    fs::write(out_dir.join("terrain_mask.png"), bundle.terrain_mask_png)
+        .map_err(|e| format!("Failed writing terrain_mask.png: {e}"))?;
+    fs::write(out_dir.join("sector_world.json"), bundle.sector_world_json)
+        .map_err(|e| format!("Failed writing sector_world.json: {e}"))?;
+    Ok(bundle.waypoint_count)
 }
 
 #[cfg(test)]
@@ -117,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn build_sector_artifacts_and_dir_produce_valid_outputs() {
+    fn build_sector_artifacts_and_bundle_produce_valid_outputs() {
         use flate2::write::ZlibEncoder;
         use flate2::Compression;
         use std::io::Write;
@@ -145,7 +192,6 @@ mod tests {
             out.extend_from_slice(bytes);
         }
 
-        // Minimal OSM PBF with a short road inside coastal_intro bbox.
         let mut st = Vec::new();
         for s in ["", "highway", "residential"] {
             write_bytes(&mut st, 1, s.as_bytes());
@@ -200,7 +246,6 @@ mod tests {
         pbf.extend_from_slice(&header);
         pbf.extend_from_slice(&blob);
 
-        // Minimal 2x2 Float32 GeoTIFF covering (2.70..2.80E, 39.45..39.55N).
         let mut strip = Vec::new();
         for h in [10.0f32, 12.0, 14.0, 16.0] {
             strip.extend_from_slice(&h.to_le_bytes());
@@ -249,14 +294,26 @@ mod tests {
             },
             ..SectorBuildConfig::default()
         };
-        let (json, bin, count) =
-            build_sector_artifacts(&pbf, &tif, &cfg).expect("sector artifacts built");
-        assert!(count >= 5);
-        assert!(json.contains("\"distance_m\""));
-        let grid = TerrainGrid::from_bytes(&bin).expect("valid SRHT output");
+        let bundle = build_sector_bundle(&pbf, &tif, &cfg).expect("bundle built");
+        assert!(bundle.waypoint_count >= 5);
+        assert!(bundle.road_spline_json.contains("\"distance_m\""));
+        assert_eq!(
+            &bundle.terrain_mask_png[0..8],
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+        );
+        assert!(bundle
+            .sector_world_json
+            .contains("\"sector_id\":\"coastal_intro\""));
+        let grid = TerrainGrid::from_bytes(&bundle.terrain_height_bin).expect("valid SRHT output");
         assert!(grid.width >= 2 && grid.height >= 2);
-        // Ensure solride_core parses our emitted JSON directly!
-        let loaded = solride_core::spline::RoadSpline::from_json(&json).expect("core parses json");
-        assert_eq!(loaded.points().len(), count);
+        let loaded = solride_core::spline::RoadSpline::from_json(&bundle.road_spline_json)
+            .expect("core parses json");
+        assert_eq!(loaded.points().len(), bundle.waypoint_count);
+
+        let (json, bin, count) =
+            build_sector_artifacts(&pbf, &tif, &cfg).expect("legacy wrapper ok");
+        assert_eq!(count, bundle.waypoint_count);
+        assert_eq!(json, bundle.road_spline_json);
+        assert_eq!(bin, bundle.terrain_height_bin);
     }
 }
