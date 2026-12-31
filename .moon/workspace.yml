@@ -5,6 +5,7 @@ projects:
   android-ble: 'platform_shims/android_ble'
   godot-app: 'godot_app'
   map-pipeline: 'map_pipeline'
+  link-docs: 'tools'
 
 vcs:
   client: 'git'

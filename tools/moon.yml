@@ -1,0 +1,32 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'unknown'
+layer: 'tool'
+toolchains:
+  default: 'system'
+
+fileGroups:
+  sources:
+    - 'check_links.py'
+
+tasks:
+  # Deterministic link check across every Markdown file in the repository.
+  # Hard-fails on missing relative targets, missing anchors, and HTTP 4xx/5xx.
+  # Transient network errors are warnings only so CI stays deterministic.
+  check:
+    command: 'python3 check_links.py'
+    inputs:
+      - '@globs(sources)'
+      - '/**/*.md'
+    options:
+      cache: false
+      runInCI: true
+
+  check-no-network:
+    command: 'python3 check_links.py --timeout 2'
+    inputs:
+      - '@globs(sources)'
+      - '/**/*.md'
+    options:
+      cache: false
+      runInCI: false

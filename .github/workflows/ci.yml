@@ -109,3 +109,21 @@ jobs:
 
       - name: Validate Godot res:// references and class_name declarations
         run: moon ci godot-app:validate-assets
+
+  markdown-links:
+    name: Markdown Link Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup moon (system toolchains)
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: false
+
+      - name: Check Markdown links via moon
+        run: moon run link-docs:check
