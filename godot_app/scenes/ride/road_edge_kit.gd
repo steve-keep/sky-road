@@ -2,24 +2,88 @@ extends Node3D
 class_name RoadEdgeKit
 
 # Spline-driven modular roadside kit (US-3.1, ADR-005).
-# Inland left flank -> continuous two-course dry-stone retaining wall with pilasters & beveled coping.
-# Coastal right drop-off -> continuous low stone curb/plinth bridged by stone parapet piers and
-# double-rail timber guardrails. Outward-oriented quads prevent inverted shading and gaps.
+# Conditional placement keeps flat open stretches clean with gravel shoulders and grass transitions:
+#   - Dry-stone retaining wall: placed only when an OSM barrier (retaining_wall|wall) overlaps
+#     the flank OR cross-road cut/fill |delta_y| >= 1.5 m at 6–12 m.
+#   - Low stone curb + double-rail timber guardrail: placed only at coastal/steep drop-offs.
 
 const ROAD_HALF_W: float = 3.5
 const BOLLARD_STRAIGHT_INTERVAL: float = 48.0
 const BOLLARD_CORNER_INTERVAL: float = 18.0
 const STONE_SHADER_PATH: String = "res://shaders/dry_stone_wall.gdshader"
+const RETAINING_DELTA_Y_M: float = 1.5
+const DROPOFF_DELTA_Y_M: float = 1.5
+const COAST_DROP_HEIGHT_M: float = 1.1
+const COAST_TERRAIN_MAX_Y: float = 1.2
+const BARRIER_OVERLAP_DIST_M: float = 8.0
 
 
-func build(waypoints: Array[Dictionary], total_length_m: float, sample_fn: Callable, terrain_fn: Callable) -> void:
+func build(
+	waypoints: Array[Dictionary],
+	total_length_m: float,
+	sample_fn: Callable,
+	terrain_fn: Callable,
+	osm_barriers: Array = []
+) -> Dictionary:
+	var stats: Dictionary = {"retaining_segs": 0, "guardrail_segs": 0, "open_segs": 0}
 	if waypoints.size() < 2:
-		return
-	_build_walls_and_guardrails(waypoints, terrain_fn)
+		return stats
+	var barrier_segs: PackedVector2Array = _extract_wall_barrier_segments(osm_barriers)
+	stats = _build_walls_and_guardrails(waypoints, terrain_fn, barrier_segs)
 	_build_chevron_bollards(total_length_m, sample_fn)
+	return stats
 
 
-func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Callable) -> void:
+func _extract_wall_barrier_segments(osm_barriers: Array) -> PackedVector2Array:
+	var segs := PackedVector2Array()
+	for item in osm_barriers:
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = item
+		var kind: String = str(entry.get("kind", "wall"))
+		if kind != "retaining_wall" and kind != "wall":
+			continue
+		var pts_var: Variant = entry.get("points", [])
+		if not (pts_var is Array) or (pts_var as Array).size() < 2:
+			continue
+		var pts: Array = pts_var as Array
+		for i in range(pts.size() - 1):
+			var a_raw: Variant = pts[i]
+			var b_raw: Variant = pts[i + 1]
+			if a_raw is Array and b_raw is Array and (a_raw as Array).size() >= 2 and (b_raw as Array).size() >= 2:
+				var a2 := Vector2(float(a_raw[0]), float(a_raw[1]))
+				var b2 := Vector2(float(b_raw[0]), float(b_raw[1]))
+				if a2.distance_squared_to(b2) > 0.04:
+					segs.append(a2)
+					segs.append(b2)
+	return segs
+
+
+func _has_nearby_barrier(px: float, pz: float, barrier_segs: PackedVector2Array, max_dist_m: float) -> bool:
+	var n: int = barrier_segs.size()
+	if n < 2:
+		return false
+	var max_sq: float = max_dist_m * max_dist_m
+	var p := Vector2(px, pz)
+	var i: int = 0
+	while i < n - 1:
+		var a: Vector2 = barrier_segs[i]
+		var b: Vector2 = barrier_segs[i + 1]
+		var ab: Vector2 = b - a
+		var len_sq: float = maxf(ab.length_squared(), 1e-4)
+		var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+		var closest: Vector2 = a + ab * t
+		if p.distance_squared_to(closest) <= max_sq:
+			return true
+		i += 2
+	return false
+
+
+func _build_walls_and_guardrails(
+	waypoints: Array[Dictionary],
+	terrain_fn: Callable,
+	barrier_segs: PackedVector2Array
+) -> Dictionary:
 	var stone_st := SurfaceTool.new()
 	stone_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cap_st := SurfaceTool.new()
@@ -30,6 +94,9 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 	var pilaster_transforms: Array[Transform3D] = []
 	var pier_transforms: Array[Transform3D] = []
 	var stone_quads: int = 0
+	var retaining_segs: int = 0
+	var guardrail_segs: int = 0
+	var open_segs: int = 0
 
 	var wall_course_a := Color("#9A8E7A")
 	var wall_course_b := Color("#857966")
@@ -38,7 +105,8 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 	var cap_col := Color("#BFB49F")
 
 	var dist_accum: float = 0.0
-	var next_pilaster_d: float = 22.0
+	var next_pilaster_d_l: float = 18.0
+	var next_pilaster_d_r: float = 24.0
 
 	for i in range(waypoints.size() - 1):
 		var a: Vector3 = _wp_pos(waypoints[i])
@@ -52,86 +120,93 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 		var mid: Vector3 = (a + b) * 0.5
 		var rail_basis := Basis(right, Vector3.UP, -fwd)
-
 		var seg_mid_dist: float = dist_accum + seg_len * 0.5
-		var left_h: float = float(terrain_fn.call(mid.x - right.x * 9.0, mid.z - right.z * 9.0, seg_mid_dist))
-		var right_h: float = float(terrain_fn.call(mid.x + right.x * 9.0, mid.z + right.z * 9.0, seg_mid_dist))
-		var left_is_inland: bool = (left_h > mid.y - 0.5) or (left_h < -9000.0)
-		var right_is_dropoff: bool = (right_h < mid.y - 0.25) or (right_h < -9000.0)
 
-		# Left flank: continuous coursed dry-stone retaining wall seated deeply below coarse DEM edges.
-		var w_off: float = ROAD_HALF_W + 0.58
-		var w_thick: float = 0.86
-		var w_sink: float = 1.80
-		var w_vis_h: float = 0.90 if left_is_inland else 0.38
-		var w_h: float = w_vis_h + w_sink
-		var la0: Vector3 = a - right * w_off + Vector3(0.0, -w_sink, 0.0)
-		var lb0: Vector3 = b - right * w_off + Vector3(0.0, -w_sink, 0.0)
+		# Sample cross-road terrain at ±6 m and ±12 m to detect genuine cut/fill slopes and drop-offs.
+		var l6: float = float(terrain_fn.call(mid.x - right.x * 6.0, mid.z - right.z * 6.0, seg_mid_dist))
+		var l12: float = float(terrain_fn.call(mid.x - right.x * 12.0, mid.z - right.z * 12.0, seg_mid_dist))
+		var r6: float = float(terrain_fn.call(mid.x + right.x * 6.0, mid.z + right.z * 6.0, seg_mid_dist))
+		var r12: float = float(terrain_fn.call(mid.x + right.x * 12.0, mid.z + right.z * 12.0, seg_mid_dist))
+
+		var dl6: float = (l6 - mid.y) if l6 > -9000.0 else 0.0
+		var dl12: float = (l12 - mid.y) if l12 > -9000.0 else 0.0
+		var dr6: float = (r6 - mid.y) if r6 > -9000.0 else 0.0
+		var dr12: float = (r12 - mid.y) if r12 > -9000.0 else 0.0
+
+		var left_barrier: bool = _has_nearby_barrier(mid.x - right.x * 5.0, mid.z - right.z * 5.0, barrier_segs, BARRIER_OVERLAP_DIST_M)
+		var right_barrier: bool = _has_nearby_barrier(mid.x + right.x * 5.0, mid.z + right.z * 5.0, barrier_segs, BARRIER_OVERLAP_DIST_M)
+
+		var left_cut_wall: bool = left_barrier or maxf(dl6, dl12) >= RETAINING_DELTA_Y_M
+		var right_cut_wall: bool = right_barrier or maxf(dr6, dr12) >= RETAINING_DELTA_Y_M
+
+		var left_coast_drop: bool = (l12 > -9000.0 and l12 <= COAST_TERRAIN_MAX_Y and -dl12 >= COAST_DROP_HEIGHT_M)
+		var right_coast_drop: bool = (r12 > -9000.0 and r12 <= COAST_TERRAIN_MAX_Y and -dr12 >= COAST_DROP_HEIGHT_M)
+		var left_guardrail: bool = (not left_cut_wall) and (minf(dl6, dl12) <= -DROPOFF_DELTA_Y_M or left_coast_drop)
+		var right_guardrail: bool = (not right_cut_wall) and (minf(dr6, dr12) <= -DROPOFF_DELTA_Y_M or right_coast_drop)
+
+		var seg_has_any: bool = false
 		var tone_flip: bool = (i % 2 == 0)
 		var low_c: Color = wall_course_b if tone_flip else wall_course_a
 		var high_c: Color = wall_course_a if tone_flip else wall_course_b
-		_emit_coursed_wall_segment(
-			stone_st,
-			cap_st,
-			la0,
-			lb0,
-			-right,
-			right,
-			w_thick,
-			w_h,
-			low_c,
-			high_c,
-			wall_shadow,
-			mortar_dark,
-			cap_col
-		)
-		stone_quads += 1
 
-		# Buttress pilasters spaced rhythmically along the retaining wall for architectural silhouette.
-		if dist_accum + seg_len >= next_pilaster_d:
-			var pil_pos: Vector3 = mid - right * (ROAD_HALF_W + 0.52) + Vector3(0.0, w_vis_h * 0.5 - 0.58, 0.0)
-			var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_vis_h + 1.44, 0.72))
-			pilaster_transforms.append(Transform3D(pil_basis, pil_pos))
-			next_pilaster_d = dist_accum + seg_len + 24.0
-
-		# Right coastal flank: continuous deep-skirted stone curb plinth + stone parapet piers +
-		# double-rail warm timber guardrails (eliminates floating slabs & blue underside slivers).
-		if right_is_dropoff:
-			var curb_off: float = ROAD_HALF_W + 0.34
-			var curb_sink: float = 1.80
-			var ra0: Vector3 = a + right * curb_off + Vector3(0.0, -curb_sink, 0.0)
-			var rb0: Vector3 = b + right * curb_off + Vector3(0.0, -curb_sink, 0.0)
-			_emit_coursed_wall_segment(
-				stone_st,
-				cap_st,
-				ra0,
-				rb0,
-				right,
-				-right,
-				0.58,
-				0.24 + curb_sink,
-				wall_course_b,
-				wall_course_a,
-				wall_shadow,
-				mortar_dark,
-				cap_col
+		# Left flank: retaining wall only when OSM barrier overlaps or cut/fill delta >= 1.5 m.
+		if left_cut_wall:
+			var w_off: float = ROAD_HALF_W + 0.58
+			var w_thick: float = 0.84
+			var w_sink: float = 1.80
+			var w_vis_h: float = 0.92 if maxf(dl6, dl12) >= RETAINING_DELTA_Y_M else 0.72
+			var w_h: float = w_vis_h + w_sink
+			var la0: Vector3 = a - right * w_off + Vector3(0.0, -w_sink, 0.0)
+			var lb0: Vector3 = b - right * w_off + Vector3(0.0, -w_sink, 0.0)
+			_emit_coursed_wall_segment(stone_st, cap_st, la0, lb0, -right, right, w_thick, w_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
+			stone_quads += 1
+			retaining_segs += 1
+			seg_has_any = true
+			if dist_accum + seg_len >= next_pilaster_d_l:
+				var pil_pos: Vector3 = mid - right * (ROAD_HALF_W + 0.52) + Vector3(0.0, w_vis_h * 0.5 - 0.58, 0.0)
+				var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_vis_h + 1.44, 0.72))
+				pilaster_transforms.append(Transform3D(pil_basis, pil_pos))
+				next_pilaster_d_l = dist_accum + seg_len + 24.0
+		elif left_guardrail:
+			_emit_guardrail_side(
+				i, a, b, mid, right, -1.0, seg_len, rail_basis,
+				stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
+				wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
 			)
 			stone_quads += 1
+			guardrail_segs += 1
+			seg_has_any = true
 
-			# Upper and lower timber guardrail beams running continuously over the low curb.
-			var rail_center_off: float = curb_off + 0.28
-			var rail_pos_hi: Vector3 = mid + right * rail_center_off + Vector3(0.0, 0.76, 0.0)
-			var rail_pos_lo: Vector3 = mid + right * rail_center_off + Vector3(0.0, 0.48, 0.0)
-			var beam_scale := Vector3(0.14, 0.14, seg_len + 0.16)
-			rail_transforms.append(Transform3D(rail_basis * Basis.from_scale(beam_scale), rail_pos_hi))
-			lower_rail_transforms.append(Transform3D(rail_basis * Basis.from_scale(Vector3(0.11, 0.10, seg_len + 0.16)), rail_pos_lo))
-			post_transforms.append(Transform3D(rail_basis, a + right * rail_center_off + Vector3(0.0, 0.48, 0.0)))
+		# Right flank: retaining wall on uphill cut/barrier, guardrail on coastal/steep drop-off.
+		if right_cut_wall:
+			var rw_off: float = ROAD_HALF_W + 0.58
+			var rw_thick: float = 0.84
+			var rw_sink: float = 1.80
+			var rw_vis_h: float = 0.92 if maxf(dr6, dr12) >= RETAINING_DELTA_Y_M else 0.72
+			var rw_h: float = rw_vis_h + rw_sink
+			var ra_w0: Vector3 = a + right * rw_off + Vector3(0.0, -rw_sink, 0.0)
+			var rb_w0: Vector3 = b + right * rw_off + Vector3(0.0, -rw_sink, 0.0)
+			_emit_coursed_wall_segment(stone_st, cap_st, ra_w0, rb_w0, right, -right, rw_thick, rw_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
+			stone_quads += 1
+			retaining_segs += 1
+			seg_has_any = true
+			if dist_accum + seg_len >= next_pilaster_d_r:
+				var rpil_pos: Vector3 = mid + right * (ROAD_HALF_W + 0.52) + Vector3(0.0, rw_vis_h * 0.5 - 0.58, 0.0)
+				var rpil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, rw_vis_h + 1.44, 0.72))
+				pilaster_transforms.append(Transform3D(rpil_basis, rpil_pos))
+				next_pilaster_d_r = dist_accum + seg_len + 24.0
+		elif right_guardrail:
+			_emit_guardrail_side(
+				i, a, b, mid, right, 1.0, seg_len, rail_basis,
+				stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
+				wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
+			)
+			stone_quads += 1
+			guardrail_segs += 1
+			seg_has_any = true
 
-			# Chunky stone pier every 4 segments anchoring the coastal guardrail rhythm.
-			if i % 4 == 0:
-				var pier_pos: Vector3 = a + right * rail_center_off + Vector3(0.0, 0.56, 0.0)
-				var pier_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.56, 1.06, 0.62))
-				pier_transforms.append(Transform3D(pier_basis, pier_pos))
+		if not seg_has_any:
+			open_segs += 1
 
 		dist_accum += seg_len
 
@@ -179,6 +254,55 @@ func _build_walls_and_guardrails(waypoints: Array[Dictionary], terrain_fn: Calla
 		var post_box := BoxMesh.new()
 		post_box.size = Vector3(0.18, 0.92, 0.18)
 		add_child(_make_multimesh("TimberGuardrailPosts", post_box, post_mat, post_transforms))
+
+	return {
+		"retaining_segs": retaining_segs,
+		"guardrail_segs": guardrail_segs,
+		"open_segs": open_segs,
+	}
+
+
+func _emit_guardrail_side(
+	i: int,
+	a: Vector3,
+	b: Vector3,
+	mid: Vector3,
+	right: Vector3,
+	side_sign: float,
+	seg_len: float,
+	rail_basis: Basis,
+	stone_st: SurfaceTool,
+	cap_st: SurfaceTool,
+	rail_transforms: Array[Transform3D],
+	lower_rail_transforms: Array[Transform3D],
+	post_transforms: Array[Transform3D],
+	pier_transforms: Array[Transform3D],
+	c_low: Color,
+	c_high: Color,
+	c_shadow: Color,
+	c_mortar: Color,
+	c_cap: Color
+) -> void:
+	var out_dir: Vector3 = right * side_sign
+	var in_dir: Vector3 = -out_dir
+	var curb_off: float = ROAD_HALF_W + 0.34
+	var curb_sink: float = 1.80
+	var ra0: Vector3 = a + out_dir * curb_off + Vector3(0.0, -curb_sink, 0.0)
+	var rb0: Vector3 = b + out_dir * curb_off + Vector3(0.0, -curb_sink, 0.0)
+	_emit_coursed_wall_segment(stone_st, cap_st, ra0, rb0, out_dir, in_dir, 0.56, 0.24 + curb_sink, c_low, c_high, c_shadow, c_mortar, c_cap)
+
+	var rail_center_off: float = curb_off + 0.28
+	var rail_pos_hi: Vector3 = mid + out_dir * rail_center_off + Vector3(0.0, 0.76, 0.0)
+	var rail_pos_lo: Vector3 = mid + out_dir * rail_center_off + Vector3(0.0, 0.48, 0.0)
+	var beam_scale := Vector3(0.14, 0.14, seg_len + 0.16)
+	rail_transforms.append(Transform3D(rail_basis * Basis.from_scale(beam_scale), rail_pos_hi))
+	lower_rail_transforms.append(Transform3D(rail_basis * Basis.from_scale(Vector3(0.11, 0.10, seg_len + 0.16)), rail_pos_lo))
+	post_transforms.append(Transform3D(rail_basis, a + out_dir * rail_center_off + Vector3(0.0, 0.48, 0.0)))
+
+	if i % 4 == 0:
+		var pier_pos: Vector3 = a + out_dir * rail_center_off + Vector3(0.0, 0.56, 0.0)
+		var pier_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.56, 1.06, 0.62))
+		pier_transforms.append(Transform3D(pier_basis, pier_pos))
 
 
 func _emit_coursed_wall_segment(

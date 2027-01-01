@@ -150,7 +150,17 @@ func _run_staged_load() -> void:
 	var world_stats: Dictionary = _build_sector_world_features()
 	var t_world_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
 	var bld_count: int = int(world_stats.get("buildings", 0))
+	var bld_culled: int = int(world_stats.get("buildings_culled", 0))
 	var bar_count: int = int(world_stats.get("barriers", 0))
+	_safe_log(
+		"INFO",
+		"RIDE",
+		"Buildings kept=" + str(bld_count)
+		+ " culled=" + str(bld_culled)
+		+ " (road=" + str(int(world_stats.get("cull_road", 0)))
+		+ " size=" + str(int(world_stats.get("cull_size", 0)))
+		+ " terrain=" + str(int(world_stats.get("cull_terrain", 0))) + ")"
+	)
 	_safe_log(
 		"INFO",
 		"RIDE",
@@ -160,6 +170,7 @@ func _run_staged_load() -> void:
 		+ " mask=" + _mask_status
 		+ " world=" + _world_status
 		+ " bld=" + str(bld_count)
+		+ " bld_culled=" + str(bld_culled)
 		+ " bar=" + str(bar_count)
 		+ " waypoints=" + str(_waypoints.size())
 		+ " len_m=" + ("%.1f" % _total_length_m)
@@ -171,6 +182,7 @@ func _run_staged_load() -> void:
 		+ "ms hero_landmarks=" + ("%.1f" % t_landmarks_ms)
 		+ "ms sector_world=" + ("%.1f" % t_world_ms)
 		+ "ms bld=" + str(bld_count)
+		+ " culled=" + str(bld_culled)
 		+ " bar=" + str(bar_count)
 	)
 	await get_tree().process_frame
@@ -190,7 +202,7 @@ func _run_staged_load() -> void:
 	_safe_log("INFO", "PERF", "shader_warmup_2f=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 
 	_set_loading_progress(100.0, "Ready to ride!")
-	RenderingServer.set_default_clear_color(Color("#1E65C4"))
+	RenderingServer.set_default_clear_color(Color("#2D3D6E"))
 	_scene_ready = true
 	_fade_out_loading_screen()
 	_safe_log("INFO", "PERF", "total_ready=" + ("%.1f" % (float(Time.get_ticks_usec() - t_start) * 0.001)) + "ms")
@@ -650,25 +662,50 @@ func _setup_environment() -> void:
 	if env == null:
 		env = base_env
 
+	# Golden-hour key light pitched low for warm diagonal shadows across asphalt & coastal villas.
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-12.5, 64.0, 0.0)
+	sun.light_color = Color("#FFBC82")
+	sun.light_energy = 1.15
+	sun.light_indirect_energy = 0.58
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.0
+	sun.shadow_blur = 1.85
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 135.0
+	sun.directional_shadow_fade_start = 0.80
+	sun.directional_shadow_blend_splits = true
+	add_child(sun)
+	var sun_to_sky: Vector3 = sun.transform.basis.z.normalized()
+
 	var sky_status: String = "procedural_fallback"
 	var clouds_loaded: int = 0
 	var night_loaded: int = 0
 	if _sky_shader != null:
 		var sky_mat := ShaderMaterial.new()
 		sky_mat.shader = _sky_shader
-		sky_mat.set_shader_parameter("sky_day", Color("#1E65C4"))
-		sky_mat.set_shader_parameter("horizon_day", Color("#8CC0E8"))
-		sky_mat.set_shader_parameter("ground_bottom_color", Color("#0F3B68"))
-		sky_mat.set_shader_parameter("sky_energy", 0.78)
+		sky_mat.set_shader_parameter("sky_day", Color("#3F65A9"))
+		sky_mat.set_shader_parameter("horizon_day", Color("#E4B08A"))
+		sky_mat.set_shader_parameter("sky_sunset", Color("#2D3D6E"))
+		sky_mat.set_shader_parameter("horizon_sunset", Color("#F3965E"))
+		sky_mat.set_shader_parameter("ground_bottom_color", Color("#152B4C"))
+		sky_mat.set_shader_parameter("sky_energy", 0.88)
+		sky_mat.set_shader_parameter("day_night_mix", sun_to_sky.y)
 		sky_mat.set_shader_parameter("use_directional_light", true)
-		sky_mat.set_shader_parameter("horizon_exponent", 2.6)
-		sky_mat.set_shader_parameter("cloud_color", Color("#EEF4FA"))
+		sky_mat.set_shader_parameter("sun_direction_override", sun_to_sky)
+		sky_mat.set_shader_parameter("horizon_exponent", 2.2)
+		sky_mat.set_shader_parameter("sunset_amount_exponent", 1.35)
+		sky_mat.set_shader_parameter("cloud_color", Color("#FFE3CE"))
+		sky_mat.set_shader_parameter("cloud_shadow_color", Color("#504B73"))
+		sky_mat.set_shader_parameter("cloud_sun_tint", Color("#FFC488"))
 		sky_mat.set_shader_parameter("cloud_tiling", Vector2(0.85, 0.85))
 		sky_mat.set_shader_parameter("wind_speed", Vector2(0.18, 0.06))
-		sky_mat.set_shader_parameter("cloud_depth", 1.2)
-		sky_mat.set_shader_parameter("cloud_shape_exponent", 1.5)
-		sky_mat.set_shader_parameter("sun_scale", 0.032)
-		sky_mat.set_shader_parameter("sun_strength", 4.2)
+		sky_mat.set_shader_parameter("cloud_depth", 1.4)
+		sky_mat.set_shader_parameter("cloud_shape_exponent", 1.25)
+		sky_mat.set_shader_parameter("sun_scale", 0.044)
+		sky_mat.set_shader_parameter("sun_strength", 5.4)
+		sky_mat.set_shader_parameter("sun_color", Color("#FFD29B"))
 
 		var c1: Texture2D = _load_optional_sky_texture("clouds_01.tres", CLOUD_TEX_01_PATH)
 		if c1 != null:
@@ -687,7 +724,7 @@ func _setup_environment() -> void:
 			sky_mat.set_shader_parameter("night_noise_02", n2)
 			night_loaded += 1
 
-		sky_mat.set_shader_parameter("cloud_density", 0.42 if clouds_loaded > 0 else 0.0)
+		sky_mat.set_shader_parameter("cloud_density", 0.48 if clouds_loaded > 0 else 0.0)
 
 		var custom_sky := Sky.new()
 		custom_sky.sky_material = sky_mat
@@ -698,22 +735,6 @@ func _setup_environment() -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
-
-	# Calibrated warm coastal key light casting cool sky-tinted soft shadows without clipping limestone.
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-30.0, 52.0, 0.0)
-	sun.light_color = Color("#FFEBD0")
-	sun.light_energy = 0.92
-	sun.light_indirect_energy = 0.50
-	sun.shadow_enabled = true
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.0
-	sun.shadow_blur = 1.85
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 125.0
-	sun.directional_shadow_fade_start = 0.80
-	sun.directional_shadow_blend_splits = true
-	add_child(sun)
 
 	_safe_log(
 		"INFO",
@@ -731,6 +752,8 @@ func _setup_environment() -> void:
 		+ " fog_end=" + ("%.0f" % env.fog_depth_end)
 		+ " vol_fog=" + str(env.volumetric_fog_enabled)
 		+ " sun_e=" + ("%.2f" % sun.light_energy)
+		+ " sun_pitch=" + ("%.1f" % sun.rotation_degrees.x)
+		+ " sun_yaw=" + ("%.1f" % sun.rotation_degrees.y)
 	)
 
 
@@ -751,52 +774,97 @@ func _build_ocean_plane() -> void:
 
 
 func _build_terrain_mesh() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quads: int = 0
+	var final_mesh: Mesh = null
+	var vert_count: int = 0
+	var tri_count: int = 0
+	var build_mode: String = "procedural"
 
 	if not _terrain_grid.is_empty():
+		# Fast indexed ArrayMesh with pre-sized packed arrays & analytic normals (~6x fewer verts
+		# than unindexed SurfaceTool and zero per-vertex road-distance lookups when mask tex exists).
 		var w: int = int(_terrain_grid["width"])
 		var h: int = int(_terrain_grid["height"])
 		var cell: float = float(_terrain_grid["cell_size"])
 		var ox: float = float(_terrain_grid["origin_x"])
 		var oz: float = float(_terrain_grid["origin_z"])
 		var heights: PackedFloat32Array = _terrain_grid["heights"]
+		var has_mask_tex: bool = (_terrain_mask_tex != null and not _terrain_bounds.is_empty())
+		var v_count: int = w * h
+		var q_count: int = (w - 1) * (h - 1)
+
+		var verts := PackedVector3Array()
+		verts.resize(v_count)
+		var normals := PackedVector3Array()
+		normals.resize(v_count)
 		var attrs := PackedColorArray()
-		attrs.resize(w * h)
+		if not has_mask_tex:
+			attrs.resize(v_count)
+
 		for r in range(h):
-			var r_up: int = maxi(0, r - 1)
-			var r_dn: int = mini(h - 1, r + 1)
-			var dz_span: float = maxf(float(r_dn - r_up), 1.0) * cell
+			var row_off: int = r * w
+			var r_up: int = maxi(0, r - 1) * w
+			var r_dn: int = mini(h - 1, r + 1) * w
+			var inv_dz: float = 1.0 / (maxf(float(mini(h - 1, r + 1) - maxi(0, r - 1)), 1.0) * cell)
 			var gz: float = oz + float(r) * cell
 			for c in range(w):
+				var idx: int = row_off + c
 				var c_l: int = maxi(0, c - 1)
 				var c_r: int = mini(w - 1, c + 1)
-				var dx_span: float = maxf(float(c_r - c_l), 1.0) * cell
+				var inv_dx: float = 1.0 / (maxf(float(c_r - c_l), 1.0) * cell)
 				var gx: float = ox + float(c) * cell
-				var vy: float = heights[r * w + c]
-				var dist_road: float = _approx_dist_to_road(gx, gz)
-				var shoulder_m: float = 1.0 - _smoothstep01((dist_road - ROAD_HALF_W) / 8.5)
-				var dhx: float = (heights[r * w + c_r] - heights[r * w + c_l]) / dx_span
-				var dhz: float = (heights[r_dn * w + c] - heights[r_up * w + c]) / dz_span
-				var ny: float = 1.0 / sqrt(dhx * dhx + 1.0 + dhz * dhz)
-				var slope_m: float = _smoothstep01(((1.0 - ny) - 0.10) / 0.28)
-				var coast_m: float = 1.0 - _smoothstep01((vy - 0.4) / 4.8)
-				attrs[r * w + c] = Color(shoulder_m, slope_m, coast_m, 1.0)
+				var vy: float = heights[idx]
+				verts[idx] = Vector3(gx, vy, gz)
 
+				var dhx: float = (heights[row_off + c_r] - heights[row_off + c_l]) * inv_dx
+				var dhz: float = (heights[r_dn + c] - heights[r_up + c]) * inv_dz
+				var inv_len: float = 1.0 / sqrt(dhx * dhx + 1.0 + dhz * dhz)
+				normals[idx] = Vector3(-dhx * inv_len, inv_len, -dhz * inv_len)
+
+				if not has_mask_tex:
+					var dist_road: float = _approx_dist_to_road(gx, gz)
+					var shoulder_m: float = 1.0 - _smoothstep01((dist_road - ROAD_HALF_W) / 8.5)
+					var slope_m: float = _smoothstep01(((1.0 - inv_len) - 0.10) / 0.28)
+					var coast_m: float = 1.0 - _smoothstep01((vy - 0.4) / 4.8)
+					attrs[idx] = Color(shoulder_m, slope_m, coast_m, 1.0)
+
+		var indices := PackedInt32Array()
+		indices.resize(q_count * 6)
+		var k: int = 0
 		for r in range(h - 1):
+			var row0: int = r * w
+			var row1: int = (r + 1) * w
 			for c in range(w - 1):
-				var i00: int = r * w + c
-				var i10: int = r * w + c + 1
-				var i01: int = (r + 1) * w + c
-				var i11: int = (r + 1) * w + c + 1
-				var p00 := Vector3(ox + float(c) * cell, heights[i00], oz + float(r) * cell)
-				var p10 := Vector3(ox + float(c + 1) * cell, heights[i10], oz + float(r) * cell)
-				var p01 := Vector3(ox + float(c) * cell, heights[i01], oz + float(r + 1) * cell)
-				var p11 := Vector3(ox + float(c + 1) * cell, heights[i11], oz + float(r + 1) * cell)
-				_emit_terrain_quad_attr(st, p01, p11, p00, p10, attrs[i01], attrs[i11], attrs[i00], attrs[i10])
-				quads += 1
+				var i00: int = row0 + c
+				var i10: int = i00 + 1
+				var i01: int = row1 + c
+				var i11: int = i01 + 1
+				# Clockwise winding yields +Y outward normals: (i01, i00, i10) and (i01, i10, i11).
+				indices[k] = i01
+				indices[k + 1] = i00
+				indices[k + 2] = i10
+				indices[k + 3] = i01
+				indices[k + 4] = i10
+				indices[k + 5] = i11
+				k += 6
+
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_INDEX] = indices
+		if not has_mask_tex:
+			arrays[Mesh.ARRAY_COLOR] = attrs
+
+		var arr_mesh := ArrayMesh.new()
+		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		final_mesh = arr_mesh
+		vert_count = v_count
+		tri_count = q_count * 2
+		build_mode = "indexed_mask" if has_mask_tex else "indexed_vcol"
 	else:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var quads: int = 0
 		# Inner terrain vertices sit strictly below the road deck and shoulder apron (y = -0.55 m)
 		# out to ±4.45 m so zero terrain ever pokes through or z-fights along curves.
 		var left_offsets: Array[float] = [
@@ -857,9 +925,15 @@ func _build_terrain_mesh() -> void:
 				_emit_terrain_quad_attr(st, p00, p10, p01, p11, c00, c10, c01, c11)
 				quads += 1
 
-	if quads == 0:
+		if quads == 0:
+			return
+		st.generate_normals()
+		final_mesh = st.commit()
+		vert_count = quads * 6
+		tri_count = quads * 2
+
+	if final_mesh == null:
 		return
-	st.generate_normals()
 	var mat := ShaderMaterial.new()
 	mat.shader = _terrain_shader if _terrain_shader != null else preload(TERRAIN_SHADER_PATH)
 	if _terrain_mask_tex != null and not _terrain_bounds.is_empty():
@@ -880,9 +954,10 @@ func _build_terrain_mesh() -> void:
 		mat.set_shader_parameter("use_mask_tex", false)
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.name = "CoastalTerrain"
-	mesh_inst.mesh = st.commit()
+	mesh_inst.mesh = final_mesh
 	mesh_inst.material_override = mat
 	add_child(mesh_inst)
+	_safe_log("INFO", "PERF", "terrain_geom mode=" + build_mode + " verts=" + str(vert_count) + " tris=" + str(tri_count))
 
 
 func _fallback_attr(lat_offset: float, world_y: float, raw_slope: float) -> Color:
@@ -1130,7 +1205,22 @@ func _build_road_edge_kit() -> void:
 	var kit := RoadEdgeKit.new()
 	kit.name = "RoadEdgeKit"
 	add_child(kit)
-	kit.build(_waypoints, _total_length_m, Callable(self, "_sample_pose"), Callable(self, "_sample_terrain_height_near"))
+	var barriers_var: Variant = _sector_world.get("barriers", [])
+	var osm_barriers: Array = barriers_var as Array if barriers_var is Array else []
+	var edge_stats: Dictionary = kit.build(
+		_waypoints,
+		_total_length_m,
+		Callable(self, "_sample_pose"),
+		Callable(self, "_sample_terrain_height_near"),
+		osm_barriers
+	)
+	_safe_log(
+		"INFO",
+		"RIDE",
+		"RoadEdgeKit: retaining_segs=" + str(int(edge_stats.get("retaining_segs", 0)))
+		+ " guardrail_segs=" + str(int(edge_stats.get("guardrail_segs", 0)))
+		+ " open_segs=" + str(int(edge_stats.get("open_segs", 0)))
+	)
 
 
 func _build_foliage_scatter() -> void:
@@ -1169,11 +1259,17 @@ func _build_hero_landmarks() -> void:
 
 func _build_sector_world_features() -> Dictionary:
 	if _sector_world.is_empty():
-		return {"buildings": 0, "barriers": 0}
+		return {"buildings": 0, "buildings_culled": 0, "cull_road": 0, "cull_size": 0, "cull_terrain": 0, "barriers": 0}
 	var builder := SectorWorldBuilder.new()
 	builder.name = "SectorWorldFeatures"
 	add_child(builder)
-	return builder.build(_sector_world, Callable(self, "_sample_terrain_height"), _plugin_resolver)
+	return builder.build(
+		_sector_world,
+		Callable(self, "_sample_terrain_height"),
+		_plugin_resolver,
+		Callable(self, "_approx_dist_to_road"),
+		ROAD_HALF_W
+	)
 
 
 func _build_cyclist() -> void:

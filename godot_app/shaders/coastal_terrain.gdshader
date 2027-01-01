@@ -90,26 +90,29 @@ void fragment() {
 	float rock_broad = triplanar_noise(warped_pos, n, detail_scale * 0.55, 1.35);
 	float ground_med = value_noise(v_world_pos.xz * detail_scale + vec2(macro * 3.1, -macro * 2.4));
 
-	// Per-vertex attributes (always present on both SRHT and procedural meshes).
-	float mask_shoulder = clamp(v_terrain_attr.r, 0.0, 1.0);
+	// Blend directly from high-precision splat mask texture when present (skips vertex COLOR upload).
+	// Otherwise fall back to per-vertex attributes (procedural mesh / unmasked SRHT).
+	float mask_shoulder = 0.0;
 	float slope_cliff = smoothstep(cliff_slope_start, cliff_slope_end, slope + (macro - 0.5) * 0.16);
-	float mask_cliff = clamp(max(slope_cliff, v_terrain_attr.g * 0.92), 0.0, 1.0);
+	float mask_cliff = slope_cliff;
 	float height_shore = 1.0 - smoothstep(sand_max_height * 0.18, sand_max_height + macro * 2.4, h);
-	float mask_shore = clamp(max(height_shore, v_terrain_attr.b * 0.85), 0.0, 1.0);
+	float mask_shore = height_shore;
 
-	// Blend optional high-precision splat mask texture emitted by solride_map_cli.
 	if (use_mask_tex) {
 		vec2 uv_raw = clamp((v_world_pos.xz - terrain_origin_xz) / max(terrain_span_xz, vec2(1.0)), vec2(0.0), vec2(1.0));
 		vec2 mask_uv = mix(terrain_texel_size * 0.5, vec2(1.0) - terrain_texel_size * 0.5, uv_raw);
 		vec3 splat = texture(terrain_mask_tex, mask_uv).rgb;
 		// R = 0 right next to road edge (shoulder gravel), R = 1 open terrain.
-		float tex_shoulder = 1.0 - smoothstep(0.05, 0.42, splat.r + (ground_med - 0.5) * 0.08);
-		mask_shoulder = max(tex_shoulder, mask_shoulder * 0.65);
+		mask_shoulder = 1.0 - smoothstep(0.05, 0.42, splat.r + (ground_med - 0.5) * 0.08);
 		// G = DEM normal slope steepness blended with fine per-fragment normal detail.
 		float combined_cliff = mix(splat.g, slope_cliff, 0.42);
 		mask_cliff = smoothstep(0.16, 0.64, combined_cliff + (macro - 0.5) * 0.16);
 		// B = coastal / water proximity mask.
-		mask_shore = clamp(max(splat.b, mask_shore * 0.65), 0.0, 1.0);
+		mask_shore = clamp(max(splat.b, height_shore * 0.72), 0.0, 1.0);
+	} else {
+		mask_shoulder = clamp(v_terrain_attr.r, 0.0, 1.0);
+		mask_cliff = clamp(max(slope_cliff, v_terrain_attr.g * 0.92), 0.0, 1.0);
+		mask_shore = clamp(max(height_shore, v_terrain_attr.b * 0.85), 0.0, 1.0);
 	}
 
 	// Organic limestone rock faces: warped patchy strata & subtle weathering, NO sine bands.
