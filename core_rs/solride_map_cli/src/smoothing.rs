@@ -47,6 +47,49 @@ pub fn smooth_savitzky_golay_5(values: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Applies an odd-reflected moving-average pass so linear climb endpoints never sag.
+fn smooth_moving_average_reflected(values: &[f64], half_window: usize) -> Vec<f64> {
+    let n = values.len();
+    if n < 2 || half_window == 0 {
+        return values.to_vec();
+    }
+    let last = n - 1;
+    let width = (half_window * 2 + 1) as f64;
+    let hw = half_window as isize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut sum = 0.0;
+        for d in -hw..=hw {
+            let j = i as isize + d;
+            let sample = if j < 0 {
+                let idx = (-j as usize).min(last);
+                2.0 * values[0] - values[idx]
+            } else if j > last as isize {
+                let idx = (j as usize - last).min(last);
+                2.0 * values[last] - values[last - idx]
+            } else {
+                values[j as usize]
+            };
+            sum += sample;
+        }
+        out.push(sum / width);
+    }
+    out
+}
+
+/// Smooths DEM elevations to suppress ~30 m Copernicus DSM cliff/canopy quantization
+/// while preserving sustained climbing grades and keeping short fixtures unchanged.
+fn smooth_dem_elevation_profile(raw_elevations: &[f64]) -> Vec<f64> {
+    let sg = smooth_savitzky_golay_5(raw_elevations);
+    if raw_elevations.len() < 20 {
+        return smooth_moving_average(&sg, 1);
+    }
+    // Two passes of half-window 4 (~40-45 m support at 5 m spacing) approximate a gentle
+    // Gaussian low-pass matching GLO-30 pixel width without flattening real hairpins.
+    let pass1 = smooth_moving_average_reflected(&sg, 4);
+    smooth_moving_average_reflected(&pass1, 4)
+}
+
 /// Builds smoothed waypoints with central-difference grade % and enforces `max_grade_pct`.
 pub fn build_road_spline(
     resampled: &[(f64, Point2D)],
@@ -56,9 +99,7 @@ pub fn build_road_spline(
     if resampled.len() < 2 || resampled.len() != raw_elevations.len() {
         return Err("Resampled polyline and elevation array must match (>= 2 points)".to_string());
     }
-    // Two passes: Savitzky-Golay preserves crest curvature, followed by a light 3-pt pass.
-    let sg = smooth_savitzky_golay_5(raw_elevations);
-    let smoothed = smooth_moving_average(&sg, 1);
+    let smoothed = smooth_dem_elevation_profile(raw_elevations);
 
     let mut waypoints = Vec::with_capacity(resampled.len());
     for i in 0..resampled.len() {
@@ -327,5 +368,41 @@ mod tests {
         assert!(json.contains("\"schema_version\": 1"));
         assert!(json.contains("\"data_source\": \"real\""));
         assert!(json.contains("\"elevation_profile\": ["));
+    }
+
+    #[test]
+    fn dsm_step_edge_is_smoothed_while_large_cliff_still_fails() {
+        let resampled: Vec<(f64, Point2D)> = (0..80)
+            .map(|i| {
+                let d = i as f64 * 5.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+
+        // Simulate a ~4.6 m GLO-30 pixel step (~29% before smoothing) on a mountain pass.
+        let dsm_step: Vec<f64> = (0..80).map(|i| if i < 40 { 400.0 } else { 395.4 }).collect();
+        let smoothed_step = build_road_spline(&resampled, &dsm_step, 25.0).expect("smoothed pass");
+        let max_g = smoothed_step
+            .iter()
+            .map(|w| w.grade_pct.abs())
+            .fold(0.0f64, f64::max);
+        assert!(max_g < 15.0, "expected smoothed step < 15%, got {max_g:.2}%");
+
+        // Sustained 12% climb preserves exact start/end heights under odd reflection.
+        let climb_resampled: Vec<(f64, Point2D)> = (0..100)
+            .map(|i| {
+                let d = i as f64 * 5.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+        let climb_elev: Vec<f64> = (0..100).map(|i| i as f64 * 0.6).collect();
+        let climb = build_road_spline(&climb_resampled, &climb_elev, 25.0).expect("valid climb");
+        assert!((climb[0].y - 0.0).abs() < 1e-6);
+        assert!((climb[99].y - 59.4).abs() < 1e-6);
+        assert!((climb[50].grade_pct - 12.0).abs() < 0.01);
+
+        // Truly corrupt 20 m vertical jump still exceeds +/-25%.
+        let bad_cliff: Vec<f64> = (0..80).map(|i| if i < 40 { 0.0 } else { 20.0 }).collect();
+        assert!(build_road_spline(&resampled, &bad_cliff, 25.0).is_err());
     }
 }
