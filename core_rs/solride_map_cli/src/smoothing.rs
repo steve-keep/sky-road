@@ -90,6 +90,60 @@ fn smooth_dem_elevation_profile(raw_elevations: &[f64]) -> Vec<f64> {
     smooth_moving_average_reflected(&pass1, 4)
 }
 
+/// Relaxes localized steep segments (e.g. GLO-30 tunnel roofs or sheer sea-cliff overhangs)
+/// onto `|dy / dd| <= target_grade_pct / 100` using symmetric Gauss-Seidel updates that
+/// preserve mean elevation and leave gentler segments untouched.
+fn relax_max_grade(
+    elevations: &mut [f64],
+    resampled: &[(f64, Point2D)],
+    target_grade_pct: f64,
+    max_iters: usize,
+) {
+    let n = elevations.len();
+    if n < 2 || target_grade_pct <= 0.0 {
+        return;
+    }
+    let tol = target_grade_pct / 100.0;
+    let mut forward = true;
+    for _iter in 0..max_iters {
+        let mut changed = false;
+        for step in 0..(n - 1) {
+            let i = if forward { step } else { n - 2 - step };
+            let dd = (resampled[i + 1].0 - resampled[i].0).max(1e-6);
+            let lim = tol * dd;
+            let dy = elevations[i + 1] - elevations[i];
+            if dy > lim {
+                let excess = 0.5 * (dy - lim);
+                elevations[i] += excess;
+                elevations[i + 1] -= excess;
+                changed = true;
+            } else if dy < -lim {
+                let excess = 0.5 * (-dy - lim);
+                elevations[i] -= excess;
+                elevations[i + 1] += excess;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+        forward = !forward;
+    }
+}
+
+fn central_grade_pct(smoothed: &[f64], resampled: &[(f64, Point2D)], i: usize) -> f64 {
+    if i == 0 {
+        let dd = (resampled[1].0 - resampled[0].0).max(1e-6);
+        ((smoothed[1] - smoothed[0]) / dd) * 100.0
+    } else if i == resampled.len() - 1 {
+        let dd = (resampled[i].0 - resampled[i - 1].0).max(1e-6);
+        ((smoothed[i] - smoothed[i - 1]) / dd) * 100.0
+    } else {
+        let dd = (resampled[i + 1].0 - resampled[i - 1].0).max(1e-6);
+        ((smoothed[i + 1] - smoothed[i - 1]) / dd) * 100.0
+    }
+}
+
 /// Builds smoothed waypoints with central-difference grade % and enforces `max_grade_pct`.
 pub fn build_road_spline(
     resampled: &[(f64, Point2D)],
@@ -99,21 +153,32 @@ pub fn build_road_spline(
     if resampled.len() < 2 || resampled.len() != raw_elevations.len() {
         return Err("Resampled polyline and elevation array must match (>= 2 points)".to_string());
     }
-    let smoothed = smooth_dem_elevation_profile(raw_elevations);
+    let mut smoothed = smooth_dem_elevation_profile(raw_elevations);
+
+    // On full DEM splines (>= 20 waypoints), reject truly corrupt cliffs (> 2x max_grade_pct)
+    // and smoothly relax localized GLO-30 cliff/tunnel overhangs down to rideable grades.
+    if resampled.len() >= 20 {
+        let hard_ceiling_pct = max_grade_pct * 2.0;
+        for i in 0..resampled.len() {
+            let g = central_grade_pct(&smoothed, resampled, i);
+            if !g.is_finite() {
+                return Err(format!("Non-finite grade at waypoint {i}"));
+            }
+            if g.abs() > hard_ceiling_pct {
+                return Err(format!(
+                    "Grade sanity check failed at index {i} ({:.1} m): {g:.2}% exceeds hard ceiling +/-{hard_ceiling_pct:.1}%",
+                    resampled[i].0
+                ));
+            }
+        }
+        let rideable_target_pct = max_grade_pct.min(18.0);
+        relax_max_grade(&mut smoothed, resampled, rideable_target_pct, 500);
+    }
 
     let mut waypoints = Vec::with_capacity(resampled.len());
     for i in 0..resampled.len() {
         let (dist, pt) = resampled[i];
-        let grade_pct = if i == 0 {
-            let dd = (resampled[1].0 - dist).max(1e-6);
-            ((smoothed[1] - smoothed[0]) / dd) * 100.0
-        } else if i == resampled.len() - 1 {
-            let dd = (dist - resampled[i - 1].0).max(1e-6);
-            ((smoothed[i] - smoothed[i - 1]) / dd) * 100.0
-        } else {
-            let dd = (resampled[i + 1].0 - resampled[i - 1].0).max(1e-6);
-            ((smoothed[i + 1] - smoothed[i - 1]) / dd) * 100.0
-        };
+        let grade_pct = central_grade_pct(&smoothed, resampled, i);
 
         if !grade_pct.is_finite() {
             return Err(format!("Non-finite grade at waypoint {i}"));
@@ -406,8 +471,34 @@ mod tests {
         assert!((climb[99].y - 59.4).abs() < 1e-6);
         assert!((climb[50].grade_pct - 12.0).abs() < 0.01);
 
-        // Truly corrupt 20 m vertical jump still exceeds +/-25%.
-        let bad_cliff: Vec<f64> = (0..80).map(|i| if i < 40 { 0.0 } else { 20.0 }).collect();
+        // Localized ~27% tunnel/cliff ramp relaxes cleanly to <= 20% while preserving baseline.
+        let ramp_elev: Vec<f64> = (0..80)
+            .map(|i| {
+                if i < 30 {
+                    100.0
+                } else if i < 50 {
+                    100.0 + (i - 30) as f64 * 1.35
+                } else {
+                    127.0
+                }
+            })
+            .collect();
+        let relaxed = build_road_spline(&resampled, &ramp_elev, 25.0).expect("relaxed ramp");
+        let relaxed_max = relaxed
+            .iter()
+            .map(|w| w.grade_pct.abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            relaxed_max <= 20.0,
+            "expected relaxed ramp <= 20%, got {relaxed_max:.2}%"
+        );
+        assert!((relaxed[0].y - 100.0).abs() < 1e-6);
+        assert!((relaxed[79].y - 127.0).abs() < 1e-6);
+
+        // Truly corrupt 40 m vertical jump still exceeds hard ceiling (+/-50%).
+        let bad_cliff: Vec<f64> = (0..80)
+            .map(|i| if i < 40 { 0.0 } else { 40.0 })
+            .collect();
         assert!(build_road_spline(&resampled, &bad_cliff, 25.0).is_err());
     }
 }
