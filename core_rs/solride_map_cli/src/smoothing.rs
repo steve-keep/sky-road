@@ -496,9 +496,7 @@ mod tests {
         assert!((relaxed[79].y - 127.0).abs() < 1e-6);
 
         // Truly corrupt 40 m vertical jump still exceeds hard ceiling (+/-50%).
-        let bad_cliff: Vec<f64> = (0..80)
-            .map(|i| if i < 40 { 0.0 } else { 40.0 })
-            .collect();
+        let bad_cliff: Vec<f64> = (0..80).map(|i| if i < 40 { 0.0 } else { 40.0 }).collect();
         assert!(build_road_spline(&resampled, &bad_cliff, 25.0).is_err());
     }
 }
