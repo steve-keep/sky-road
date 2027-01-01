@@ -7,6 +7,7 @@ extends Node3D
 
 const ROAD_WIDTH_M: float = 7.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
+const RIBBON_HALF_W: float = ROAD_HALF_W + 0.55
 # Keep ocean surface & wave crests strictly below y=0.0 so shallow water never pokes into coastal berms.
 const OCEAN_LEVEL_Y: float = -0.18
 const DEFAULT_SPEED_KMH: float = 28.0
@@ -21,7 +22,8 @@ const SKY_PANORAMA_NAME: String = "mallorca_sunset_panorama.png"
 const SKY_PANORAMA_PATH: String = "res://assets/sky/mallorca_sunset_panorama.png"
 const TERRAIN_SHADER_PATH: String = "res://shaders/coastal_terrain.gdshader"
 const OCEAN_SHADER_PATH: String = "res://shaders/mediterranean_ocean.gdshader"
-const ROAD_SHADER_PATH: String = "res://shaders/stylized_road.gdshader"
+const ROAD_SHADER_PATH: String = "res://shaders/road_surface.gdshader"
+const LEGACY_ROAD_SHADER_PATH: String = "res://shaders/stylized_road.gdshader"
 
 var _core: Object = null
 var _route: Dictionary = {}
@@ -225,9 +227,9 @@ func _preload_shared_assets() -> void:
 	_terrain_shader = _plugin_resolver.resolve_shader("terrain", "coastal_terrain.gdshader", TERRAIN_SHADER_PATH)
 	if _terrain_shader == null:
 		_terrain_shader = preload(TERRAIN_SHADER_PATH)
-	_road_shader = _plugin_resolver.resolve_shader("terrain", "stylized_road.gdshader", ROAD_SHADER_PATH)
-	if _road_shader == null:
-		_road_shader = preload(ROAD_SHADER_PATH)
+	_road_shader = _plugin_resolver.resolve_shader("terrain", "road_surface.gdshader", ROAD_SHADER_PATH)
+	if _road_shader == null and ResourceLoader.exists(LEGACY_ROAD_SHADER_PATH):
+		_road_shader = ResourceLoader.load(LEGACY_ROAD_SHADER_PATH) as Shader
 	_ocean_shader = _plugin_resolver.resolve_shader("atmosphere", "mediterranean_ocean.gdshader", OCEAN_SHADER_PATH)
 	if _ocean_shader == null:
 		_ocean_shader = preload(OCEAN_SHADER_PATH)
@@ -1047,60 +1049,111 @@ func _emit_terrain_quad_attr(
 		st.add_vertex(verts[idx])
 
 
+func _build_presentation_road_samples() -> Array[Dictionary]:
+	# Presentation-only Curve3D pass smooths sharp hairpin kinks for the visual road mesh
+	# without altering solride_core spline waypoints or rider physics.
+	var samples: Array[Dictionary] = []
+	var n: int = _waypoints.size()
+	if n < 2:
+		return samples
+
+	var curve := Curve3D.new()
+	for i in range(n):
+		var p: Vector3 = _wp_pos(_waypoints[i])
+		var p_prev: Vector3 = _wp_pos(_waypoints[maxi(0, i - 1)])
+		var p_next: Vector3 = _wp_pos(_waypoints[mini(n - 1, i + 1)])
+		var tangent: Vector3 = (p_next - p_prev) * 0.16
+		var in_handle: Vector3 = -tangent if i > 0 else Vector3.ZERO
+		var out_handle: Vector3 = tangent if i < n - 1 else Vector3.ZERO
+		curve.add_point(p, in_handle, out_handle)
+
+	var cum_dist: float = 0.0
+	var last_pos: Vector3 = _wp_pos(_waypoints[0])
+	samples.append({"pos": last_pos, "dist": 0.0})
+
+	for i in range(n - 1):
+		var p0: Vector3 = _wp_pos(_waypoints[i])
+		var p1: Vector3 = _wp_pos(_waypoints[i + 1])
+		var d_next: Vector3 = p1 - p0
+		d_next.y = 0.0
+		var sub_steps: int = 1
+		if i > 0 and d_next.length_squared() > 1e-4:
+			var p_prev: Vector3 = _wp_pos(_waypoints[i - 1])
+			var d_prev: Vector3 = p0 - p_prev
+			d_prev.y = 0.0
+			if d_prev.length_squared() > 1e-4:
+				var turn_dot: float = d_prev.normalized().dot(d_next.normalized())
+				if turn_dot < 0.985:
+					sub_steps = 3
+				elif turn_dot < 0.996:
+					sub_steps = 2
+		for s in range(1, sub_steps + 1):
+			var t: float = float(s) / float(sub_steps)
+			var sp: Vector3 = curve.sample(i, t) if sub_steps > 1 else p1
+			cum_dist += sp.distance_to(last_pos)
+			last_pos = sp
+			samples.append({"pos": sp, "dist": cum_dist})
+	return samples
+
+
 func _build_road_ribbon() -> void:
-	if _waypoints.size() < 2:
+	var samples: Array[Dictionary] = _build_presentation_road_samples()
+	if samples.size() < 2:
 		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var shoulder_st := SurfaceTool.new()
 	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var stripe_w: float = 0.16
-	var shoulder_w: float = 0.44
-	var asphalt := Color("#383A40")
-	var edge := Color("#D8DFE7")
-	var dash := Color("#E5B454")
-	var gravel_top := Color("#9A8E7A")
-	var gravel_outer := Color("#786D5B")
-	var skirt_dark := Color("#5B5346")
+	var gravel_top := Color("#AB9C82")
+	var gravel_outer := Color("#887C68")
+	var skirt_dark := Color("#655B4C")
+	var asphalt_vcol := Color.WHITE
 
-	for i in range(_waypoints.size() - 1):
-		var a: Vector3 = _wp_pos(_waypoints[i])
-		var b: Vector3 = _wp_pos(_waypoints[i + 1])
+	for i in range(samples.size() - 1):
+		var sa: Dictionary = samples[i]
+		var sb: Dictionary = samples[i + 1]
+		var a: Vector3 = sa["pos"]
+		var b: Vector3 = sb["pos"]
+		var dist_a: float = float(sa["dist"])
+		var dist_b: float = float(sb["dist"])
 		var fwd: Vector3 = b - a
 		fwd.y = 0.0
 		if fwd.length_squared() < 1e-6:
 			continue
 		fwd = fwd.normalized()
 		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
-		var lift := Vector3(0.0, 0.03, 0.0)
-		var road_w: float = ROAD_HALF_W + 0.06
-		_emit_road_quad(st, a - right * road_w, a + right * road_w, b - right * road_w, b + right * road_w, 0.0, 1.0, asphalt)
-		_emit_road_quad(st, a - right * (ROAD_HALF_W - shoulder_w) + lift, a - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b - right * (ROAD_HALF_W - shoulder_w) + lift, b - right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, 0.5, 0.5, edge)
-		_emit_road_quad(st, a + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, a + right * (ROAD_HALF_W - shoulder_w) + lift, b + right * (ROAD_HALF_W - shoulder_w - stripe_w) + lift, b + right * (ROAD_HALF_W - shoulder_w) + lift, 0.5, 0.5, edge)
-		var dist_a: float = float(_waypoints[i].get("distance_m", 0.0))
-		if int(floor(dist_a / 12.0)) % 2 == 0:
-			_emit_road_quad(st, a - right * (stripe_w * 0.65) + lift, a + right * (stripe_w * 0.65) + lift, b - right * (stripe_w * 0.65) + lift, b + right * (stripe_w * 0.65) + lift, 0.5, 0.5, dash)
+
+		# Single continuous road ribbon with UV.x across [0..1] and UV.y = cumulative meters.
+		_emit_road_quad(
+			st,
+			a - right * RIBBON_HALF_W,
+			a + right * RIBBON_HALF_W,
+			b - right * RIBBON_HALF_W,
+			b + right * RIBBON_HALF_W,
+			0.0, 1.0,
+			dist_a, dist_b,
+			asphalt_vcol
+		)
 
 		# Continuous shoulder apron + deep dynamic downward skirts anchored well below coarse DEM cells
-		# (-5.0 m minimum or terrain_h - 1.5 m) so ocean/sky planes never peek beneath road edges.
-		var under_off: float = ROAD_HALF_W - 0.14
-		var edge_off: float = ROAD_HALF_W + 0.08
-		var mid_off: float = ROAD_HALF_W + 1.12
-		var out_off: float = ROAD_HALF_W + 2.65
-		var y_under := Vector3(0.0, -0.04, 0.0)
-		var y_edge := Vector3(0.0, -0.015, 0.0)
-		var y_mid := Vector3(0.0, -0.08, 0.0)
-		var y_out := Vector3(0.0, -0.58, 0.0)
+		# (-6.0 m minimum or terrain_h - 2.0 m) so terrain/sky never peek beneath road flanks.
+		var under_off: float = ROAD_HALF_W + 0.15
+		var edge_off: float = RIBBON_HALF_W + 0.03
+		var mid_off: float = ROAD_HALF_W + 1.45
+		var out_off: float = ROAD_HALF_W + 3.20
+		var y_under := Vector3(0.0, -0.045, 0.0)
+		var y_edge := Vector3(0.0, -0.02, 0.0)
+		var y_mid := Vector3(0.0, -0.10, 0.0)
+		var y_out := Vector3(0.0, -0.68, 0.0)
 		var la_t: float = _sample_terrain_height_near(a.x - right.x * out_off, a.z - right.z * out_off, dist_a)
 		var ra_t: float = _sample_terrain_height_near(a.x + right.x * out_off, a.z + right.z * out_off, dist_a)
-		var dist_b: float = float(_waypoints[i + 1].get("distance_m", dist_a))
 		var lb_t: float = _sample_terrain_height_near(b.x - right.x * out_off, b.z - right.z * out_off, dist_b)
 		var rb_t: float = _sample_terrain_height_near(b.x + right.x * out_off, b.z + right.z * out_off, dist_b)
-		var la_drop_y: float = minf(a.y - 5.0, la_t - 1.5) if la_t > -9000.0 else (a.y - 5.0)
-		var lb_drop_y: float = minf(b.y - 5.0, lb_t - 1.5) if lb_t > -9000.0 else (b.y - 5.0)
-		var ra_drop_y: float = minf(a.y - 5.0, ra_t - 1.5) if ra_t > -9000.0 else (a.y - 5.0)
-		var rb_drop_y: float = minf(b.y - 5.0, rb_t - 1.5) if rb_t > -9000.0 else (b.y - 5.0)
+		var la_drop_y: float = minf(a.y - 6.0, la_t - 2.0) if la_t > -9000.0 else (a.y - 6.0)
+		var lb_drop_y: float = minf(b.y - 6.0, lb_t - 2.0) if lb_t > -9000.0 else (b.y - 6.0)
+		var ra_drop_y: float = minf(a.y - 6.0, ra_t - 2.0) if ra_t > -9000.0 else (a.y - 6.0)
+		var rb_drop_y: float = minf(b.y - 6.0, rb_t - 2.0) if rb_t > -9000.0 else (b.y - 6.0)
 		var a_l_edge_bot := Vector3(a.x - right.x * edge_off, la_drop_y, a.z - right.z * edge_off)
 		var b_l_edge_bot := Vector3(b.x - right.x * edge_off, lb_drop_y, b.z - right.z * edge_off)
 		var a_l_out_bot := Vector3(a.x - right.x * out_off, la_drop_y, a.z - right.z * out_off)
@@ -1125,6 +1178,9 @@ func _build_road_ribbon() -> void:
 	st.generate_normals()
 	var mat := ShaderMaterial.new()
 	mat.shader = _road_shader if _road_shader != null else preload(ROAD_SHADER_PATH)
+	if mat.shader != null and mat.shader.resource_path.ends_with("road_surface.gdshader"):
+		mat.set_shader_parameter("road_half_width_m", ROAD_HALF_W)
+		mat.set_shader_parameter("ribbon_half_width_m", RIBBON_HALF_W)
 	var road := MeshInstance3D.new()
 	road.name = "RoadRibbon"
 	road.mesh = st.commit()
@@ -1149,13 +1205,15 @@ func _emit_road_quad(
 	b1: Vector3,
 	u0: float,
 	u1: float,
+	v0: float,
+	v1: float,
 	col: Color
 ) -> void:
 	# Clockwise front-face winding yields +Y outward normals.
 	var verts: Array[Vector3] = [a0, b0, b1, a0, b1, a1]
 	var uvs: Array[Vector2] = [
-		Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0),
-		Vector2(u0, 0.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
+		Vector2(u0, v0), Vector2(u0, v1), Vector2(u1, v1),
+		Vector2(u0, v0), Vector2(u1, v1), Vector2(u1, v0),
 	]
 	for idx in range(verts.size()):
 		st.set_color(col)
@@ -1373,18 +1431,19 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 
 	var alpha: float = 1.0 if (snap or not _cam_initialized) else clampf(delta * 4.8, 0.0, 1.0)
 	var right: Vector3 = flat_dir.cross(Vector3.UP).normalized()
-	var desired_lat: float = clampf(-curvature * 8.5, -1.6, 1.6)
+	# Keep rider and chase camera centered near u=0.5 with subtle inside-corner look bias.
+	var desired_lat: float = clampf(curvature * 2.8, -0.55, 0.55)
 	_cam_lat_smooth = lerpf(_cam_lat_smooth, desired_lat, alpha)
 	var desired_pitch: float = clampf(grade * 0.08, -0.8, 1.0)
 	_cam_pitch_smooth = lerpf(_cam_pitch_smooth, desired_pitch, alpha)
 
 	var in_tunnel: bool = _is_in_tunnel(_distance_m)
-	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -1.55, 1.55) if in_tunnel else _cam_lat_smooth
+	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -0.55, 0.55) if in_tunnel else _cam_lat_smooth
 	var desired_pos: Vector3 = pos - flat_dir * 7.8 + right * cam_lat_clamped + Vector3(0.0, 3.1 + _cam_pitch_smooth, 0.0)
 	if in_tunnel:
 		desired_pos.y = clampf(desired_pos.y, pos.y + 1.5, pos.y + 4.25)
 	else:
-		var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.5
+		var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.55
 		if desired_pos.y < min_ground:
 			desired_pos.y = min_ground
 	var desired_look: Vector3 = pos + flat_dir * 9.0 + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)

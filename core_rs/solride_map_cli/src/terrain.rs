@@ -11,7 +11,7 @@ use std::io::Write;
 pub const TERRAIN_MAGIC: [u8; 4] = *b"SRHT";
 pub const TERRAIN_VERSION: u32 = 1;
 /// Recess under the road ribbon so carved terrain never z-fights or pokes through asphalt.
-pub const ROAD_RECESS_M: f64 = 0.16;
+pub const ROAD_RECESS_M: f64 = 0.38;
 /// Nominal sea-level water datum used by SRHT intersection diagnostics (meters).
 pub const WATER_PLANE_Y_M: f64 = 0.0;
 /// Minimum elevation floor for carved inland roadbed/shoulder vertices when road_y >= 0.45 m.
@@ -36,7 +36,7 @@ pub struct TerrainConfig {
     pub cell_size_m: f64,
     /// Half-width of the flattened roadbed (`3.5 m` = `7.0 m` road width).
     pub road_half_width_m: f64,
-    /// Smoothstep shoulder blend zone width outside the roadbed edge (`4.5 m`).
+    /// Smoothstep shoulder blend zone width outside the carved bench edge (`6.5 m`).
     pub shoulder_blend_m: f64,
 }
 
@@ -47,7 +47,7 @@ impl Default for TerrainConfig {
             // 6.0 m resolves the narrow coastal ledge between road and sea while staying Mobile-safe.
             cell_size_m: 6.0,
             road_half_width_m: 3.5,
-            shoulder_blend_m: 4.5,
+            shoulder_blend_m: 6.5,
         }
     }
 }
@@ -194,7 +194,12 @@ pub fn build_carved_terrain(
     let height = ((span_z / config.cell_size_m).ceil() as usize + 1).max(2);
 
     let mut heights = Vec::with_capacity(width * height);
-    let outer_edge = config.road_half_width_m + config.shoulder_blend_m;
+    // Widen uphill flat bench past half a grid cell so coarse SRHT triangle diagonals
+    // on steep switchbacks blend naturally outside the roadbed.
+    let uphill_bench_w = config.road_half_width_m + (config.cell_size_m * 0.65).max(2.0);
+    let downhill_bench_w = config.road_half_width_m + 1.0;
+    let uphill_outer = uphill_bench_w + config.shoulder_blend_m;
+    let downhill_outer = downhill_bench_w + config.shoulder_blend_m;
 
     for row in 0..height {
         let gz = origin_z + row as f64 * config.cell_size_m;
@@ -208,11 +213,15 @@ pub fn build_carved_terrain(
                 .unwrap_or(road_y);
 
             let carved_target = road_y - ROAD_RECESS_M;
-            let mut final_y = if dist_to_road <= config.road_half_width_m {
+            let (bench_w, outer_edge) = if raw_y > carved_target {
+                (uphill_bench_w, uphill_outer)
+            } else {
+                (downhill_bench_w, downhill_outer)
+            };
+            let mut final_y = if dist_to_road <= bench_w {
                 carved_target
             } else if dist_to_road <= outer_edge {
-                let blend =
-                    smoothstep((dist_to_road - config.road_half_width_m) / config.shoulder_blend_m);
+                let blend = smoothstep((dist_to_road - bench_w) / config.shoulder_blend_m.max(0.1));
                 carved_target + (raw_y - carved_target) * blend
             } else {
                 raw_y
@@ -221,11 +230,59 @@ pub fn build_carved_terrain(
             // never bleed through hillside depressions while leaving the coastal sea side untouched.
             if road_y >= 0.45
                 && (dist_to_road <= config.road_half_width_m
-                    || (signed_lat <= 0.0 && dist_to_road <= outer_edge + config.cell_size_m))
+                    || (signed_lat <= 0.0 && dist_to_road <= uphill_outer + config.cell_size_m))
             {
-                final_y = final_y.max(INLAND_MIN_CLEARANCE_M);
+                let floor_y = INLAND_MIN_CLEARANCE_M.min(carved_target);
+                final_y = final_y.max(floor_y);
             }
             heights.push(final_y as f32);
+        }
+    }
+
+    // Exact cell-corner clearance pass: guarantee all 4 vertices of every SRHT cell touching
+    // [-road_half_width_m .. +road_half_width_m] stay <= road_y - ROAD_RECESS_M so bilinear
+    // terrain triangles can never poke through either lane even on 70-degree cliffs.
+    let cell = config.cell_size_m.max(1e-4);
+    let hw = config.road_half_width_m;
+    let lat_samples = [-hw, -hw * 0.5, 0.0, hw * 0.5, hw];
+    for pair in spline.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        let seg_len = (dx * dx + dz * dz).sqrt();
+        if seg_len < 1e-6 {
+            continue;
+        }
+        let rx = -dz / seg_len;
+        let rz = dx / seg_len;
+        let steps = ((seg_len / (cell * 0.25)).ceil() as usize).max(2);
+        for si in 0..=steps {
+            let t = si as f64 / steps as f64;
+            let cx = a.x + dx * t;
+            let cy = a.y + (b.y - a.y) * t;
+            let cz = a.z + dz * t;
+            let target_ceil = (cy - ROAD_RECESS_M) as f32;
+            for &lat in &lat_samples {
+                let sx = cx + rx * lat;
+                let sz = cz + rz * lat;
+                let fx = (sx - origin_x) / cell;
+                let fz = (sz - origin_z) / cell;
+                if fx < 0.0 || fz < 0.0 || fx > (width - 1) as f64 || fz > (height - 1) as f64 {
+                    continue;
+                }
+                let c0 = (fx.floor() as usize).min(width - 2);
+                let r0 = (fz.floor() as usize).min(height - 2);
+                for rr in r0..=r0 + 1 {
+                    let row_off = rr * width;
+                    for cc in c0..=c0 + 1 {
+                        let idx = row_off + cc;
+                        if heights[idx] > target_ceil {
+                            heights[idx] = target_ceil;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -792,5 +849,91 @@ mod tests {
         assert!(diag.max_dydx >= 2.5);
         assert!(diag.format_summary().contains("inland_y<=0.00m=1"));
         assert!(diag.right_corridor_delta_m < 0.0);
+    }
+
+    #[test]
+    fn steep_sidehill_switchback_never_protrudes_above_road_corridor() {
+        let proj = LocalProjection::from_origin(GeoPoint {
+            lat: 39.749,
+            lon: 2.688,
+        });
+        // Steep ~45-deg cross-slope DEM rising left-to-right across the switchback.
+        let dem = DemGrid {
+            width: 2,
+            height: 2,
+            lon_min: 2.680,
+            lat_max: 39.760,
+            scale_lon: 0.020,
+            scale_lat: 0.020,
+            nodata: None,
+            elevations: vec![100.0, 900.0, 100.0, 900.0],
+        };
+        let spline: Vec<SplineWaypoint> = (0..=16)
+            .map(|i| {
+                let t = i as f64 / 16.0;
+                let angle = t * std::f64::consts::PI;
+                let x = angle.sin() * 28.0;
+                let z = -t * 90.0;
+                let y = 480.0 + t * 14.0;
+                SplineWaypoint {
+                    index: i,
+                    distance_m: t * 110.0,
+                    x,
+                    y,
+                    z,
+                    grade_pct: 12.0,
+                }
+            })
+            .collect();
+        let cfg = TerrainConfig {
+            buffer_m: 40.0,
+            cell_size_m: 10.0,
+            road_half_width_m: 3.5,
+            shoulder_blend_m: 6.5,
+        };
+        let grid = build_carved_terrain(&spline, &proj, &dem, &cfg).expect("switchback grid");
+        let w = grid.width as usize;
+        let h = grid.height as usize;
+        let cell = grid.cell_size_m as f64;
+        // Every SRHT vertex inside road_half_width_m must stay strictly below road_y.
+        for row in 0..h {
+            let gz = grid.origin_z as f64 + row as f64 * cell;
+            for col in 0..w {
+                let gx = grid.origin_x as f64 + col as f64 * cell;
+                let (dist, road_y) = nearest_road_point(gx, gz, &spline);
+                if dist <= cfg.road_half_width_m {
+                    let vy = grid.heights[row * w + col] as f64;
+                    assert!(
+                        vy <= road_y - ROAD_RECESS_M + 0.01,
+                        "vertex ({gx:.1},{gz:.1}) y={vy:.2} protrudes above road_y={road_y:.2}"
+                    );
+                }
+            }
+        }
+        // Bilinearly sampled terrain across every lane offset [-3.5m .. +3.5m] stays below road_y.
+        for pair in spline.windows(2) {
+            let a = pair[0];
+            let b = pair[1];
+            let dx = b.x - a.x;
+            let dz = b.z - a.z;
+            let len = (dx * dx + dz * dz).sqrt().max(1e-6);
+            let rx = -dz / len;
+            let rz = dx / len;
+            for frac in [0.0, 0.5, 1.0] {
+                let cx = a.x + dx * frac;
+                let cy = a.y + (b.y - a.y) * frac;
+                let cz = a.z + dz * frac;
+                for lat in [-3.5, -1.75, 0.0, 1.75, 3.5] {
+                    let sx = cx + rx * lat;
+                    let sz = cz + rz * lat;
+                    if let Some(ty) = sample_grid_bilinear(&grid, sx, sz) {
+                        assert!(
+                            ty <= cy - 0.05,
+                            "sampled terrain y={ty:.2} clips road lane at lat={lat} road_y={cy:.2}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

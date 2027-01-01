@@ -165,7 +165,7 @@ func _build_walls_and_guardrails(
 		if left_cut_wall:
 			var w_off: float = ROAD_HALF_W + 0.58
 			var w_thick: float = 0.84
-			var w_sink: float = 1.80
+			var w_sink: float = clampf(maxf(2.2, maxf(-dl6, -dl12) + 1.2), 2.2, 10.0)
 			var w_vis_h: float = 0.92 if maxf(dl6, dl12) >= RETAINING_DELTA_Y_M else 0.72
 			var w_h: float = w_vis_h + w_sink
 			var la0: Vector3 = a - right * w_off + Vector3(0.0, -w_sink, 0.0)
@@ -193,7 +193,7 @@ func _build_walls_and_guardrails(
 		if right_cut_wall:
 			var rw_off: float = ROAD_HALF_W + 0.58
 			var rw_thick: float = 0.84
-			var rw_sink: float = 1.80
+			var rw_sink: float = clampf(maxf(2.2, maxf(-dr6, -dr12) + 1.2), 2.2, 10.0)
 			var rw_vis_h: float = 0.92 if maxf(dr6, dr12) >= RETAINING_DELTA_Y_M else 0.72
 			var rw_h: float = rw_vis_h + rw_sink
 			var ra_w0: Vector3 = a + right * rw_off + Vector3(0.0, -rw_sink, 0.0)

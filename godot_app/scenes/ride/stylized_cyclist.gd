@@ -62,9 +62,9 @@ func apply_telemetry(snapshot: Dictionary, delta: float) -> void:
 	if cadence_rpm <= 0.1 and speed_mps > 0.2:
 		cadence_rpm = clampf(speed_mps * 10.5, 45.0, 112.0)
 
-	# Smooth bike lean into turns proportional to spline curvature.
-	var target_lean: float = clampf(-curvature * 3.8 * (0.45 + minf(speed_mps / 14.0, 0.8)), -0.32, 0.32)
-	var lean_alpha: float = clampf(delta * 6.0, 0.0, 1.0)
+	# Smooth bike lean into turns (flat_dir.cross(fwd_ahead).y > 0 is left turn, matching +rotation.z).
+	var target_lean: float = clampf(curvature * 2.6 * (0.45 + minf(speed_mps / 14.0, 0.8)), -0.22, 0.22)
+	var lean_alpha: float = clampf(delta * 5.0, 0.0, 1.0)
 	_lean_rad = lerpf(_lean_rad, target_lean, lean_alpha)
 	_tilt_pivot.rotation.z = _lean_rad
 
