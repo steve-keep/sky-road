@@ -45,6 +45,10 @@ var _terrain_mask_tex: ImageTexture = null
 var _terrain_bounds: Dictionary = {}
 var _sector_world: Dictionary = {}
 var _plugin_resolver: MallorcaPluginResolver = null
+var _spline_status: String = "fallback"
+var _srht_status: String = "fallback"
+var _mask_status: String = "missing"
+var _world_status: String = "missing"
 
 var _sky_shader: Shader = null
 var _terrain_shader: Shader = null
@@ -145,14 +149,29 @@ func _run_staged_load() -> void:
 	t0 = Time.get_ticks_usec()
 	var world_stats: Dictionary = _build_sector_world_features()
 	var t_world_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
+	var bld_count: int = int(world_stats.get("buildings", 0))
+	var bar_count: int = int(world_stats.get("barriers", 0))
+	_safe_log(
+		"INFO",
+		"RIDE",
+		"Sector summary (" + _route_id + "): real=" + str(_is_real_sector)
+		+ " spline=" + _spline_status
+		+ " srht=" + _srht_status
+		+ " mask=" + _mask_status
+		+ " world=" + _world_status
+		+ " bld=" + str(bld_count)
+		+ " bar=" + str(bar_count)
+		+ " waypoints=" + str(_waypoints.size())
+		+ " len_m=" + ("%.1f" % _total_length_m)
+	)
 	_safe_log(
 		"INFO",
 		"PERF",
 		"foliage_scatter=" + ("%.1f" % t_foliage_ms)
 		+ "ms hero_landmarks=" + ("%.1f" % t_landmarks_ms)
 		+ "ms sector_world=" + ("%.1f" % t_world_ms)
-		+ "ms bld=" + str(world_stats.get("buildings", 0))
-		+ " bar=" + str(world_stats.get("barriers", 0))
+		+ "ms bld=" + str(bld_count)
+		+ " bar=" + str(bar_count)
 	)
 	await get_tree().process_frame
 
@@ -305,68 +324,170 @@ func _fade_out_loading_screen() -> void:
 	)
 
 
-func _load_sector_data() -> void:
-	var spline_path: String = "res://routes/%s/road_spline.json" % _route_id
-	if FileAccess.file_exists(spline_path):
-		var file := FileAccess.open(spline_path, FileAccess.READ)
-		if file != null:
-			var json_text: String = file.get_as_text()
-			var parsed: Variant = JSON.parse_string(json_text)
-			if parsed is Array and (parsed as Array).size() >= 2:
-				var core_ok: bool = false
-				if _core != null and _core.has_method("load_road_spline"):
-					core_ok = bool(_core.call("load_road_spline", json_text))
-				if core_ok or _core == null:
-					_waypoints.clear()
-					for item in parsed:
-						if item is Dictionary:
-							_waypoints.append(item)
-					_total_length_m = float(_waypoints[_waypoints.size() - 1].get("distance_m", 0.0))
-					_is_real_sector = true
+func _sector_candidate_paths(filename: String) -> Array[String]:
+	return [
+		"res://routes/%s/%s" % [_route_id, filename],
+		"user://routes/%s/%s" % [_route_id, filename],
+	]
 
-	if _waypoints.size() < 2:
+
+func _load_sector_data() -> void:
+	_is_real_sector = false
+	var spline_loaded: bool = false
+	var srht_loaded: bool = false
+	_spline_status = "fallback"
+	_srht_status = "fallback"
+	_mask_status = "missing"
+	_world_status = "missing"
+
+	# 1. road_spline.json (required for real=true)
+	var spline_candidates: Array[String] = _sector_candidate_paths("road_spline.json")
+	var spline_errors: PackedStringArray = PackedStringArray()
+	for spline_path in spline_candidates:
+		if not FileAccess.file_exists(spline_path):
+			spline_errors.append(spline_path + " (missing)")
+			continue
+		var file := FileAccess.open(spline_path, FileAccess.READ)
+		if file == null:
+			spline_errors.append(spline_path + " (open_err=" + str(FileAccess.get_open_error()) + ")")
+			continue
+		var json_text: String = file.get_as_text()
+		var parsed: Variant = JSON.parse_string(json_text)
+		if not (parsed is Array) or (parsed as Array).size() < 2:
+			spline_errors.append(spline_path + " (invalid_json_or_too_few_waypoints)")
+			continue
+		var core_ok: bool = false
+		if _core != null and _core.has_method("load_road_spline"):
+			core_ok = bool(_core.call("load_road_spline", json_text))
+			if not core_ok:
+				spline_errors.append(spline_path + " (core_load_road_spline_rejected)")
+				continue
+		_waypoints.clear()
+		for item in parsed:
+			if item is Dictionary:
+				_waypoints.append(item)
+		if _waypoints.size() < 2:
+			spline_errors.append(spline_path + " (parsed_dict_count_lt_2)")
+			continue
+		_total_length_m = float(_waypoints[_waypoints.size() - 1].get("distance_m", 0.0))
+		spline_loaded = true
+		_spline_status = "real"
+		_safe_log("INFO", "RIDE", "Loaded road_spline: " + spline_path + " (" + str(json_text.length()) + " bytes, waypoints=" + str(_waypoints.size()) + ")")
+		break
+
+	if not spline_loaded:
+		_safe_log("WARN", "RIDE", "road_spline.json unavailable; checked: " + "; ".join(spline_errors))
 		_load_fallback_profile()
 
-	var terrain_path: String = "res://routes/%s/terrain_height.bin" % _route_id
-	if FileAccess.file_exists(terrain_path):
-		_terrain_grid = _parse_srht_binary(terrain_path)
-		if not _terrain_grid.is_empty():
-			var w: int = int(_terrain_grid["width"])
-			var h: int = int(_terrain_grid["height"])
-			var cell: float = float(_terrain_grid["cell_size"])
-			_terrain_bounds = {
-				"origin_x": float(_terrain_grid["origin_x"]),
-				"origin_z": float(_terrain_grid["origin_z"]),
-				"span_x": maxf(float(w - 1) * cell, 1.0),
-				"span_z": maxf(float(h - 1) * cell, 1.0),
-				"width": w,
-				"height": h,
-			}
+	# 2. terrain_height.bin (required alongside road_spline.json for real=true)
+	var srht_candidates: Array[String] = _sector_candidate_paths("terrain_height.bin")
+	var srht_errors: PackedStringArray = PackedStringArray()
+	for terrain_path in srht_candidates:
+		if not FileAccess.file_exists(terrain_path):
+			srht_errors.append(terrain_path + " (missing)")
+			continue
+		var parsed_srht: Dictionary = _parse_srht_binary(terrain_path)
+		if parsed_srht.has("error"):
+			srht_errors.append(terrain_path + " (" + str(parsed_srht["error"]) + ")")
+			continue
+		_terrain_grid = parsed_srht
+		var w: int = int(_terrain_grid["width"])
+		var h: int = int(_terrain_grid["height"])
+		var cell: float = float(_terrain_grid["cell_size"])
+		_terrain_bounds = {
+			"origin_x": float(_terrain_grid["origin_x"]),
+			"origin_z": float(_terrain_grid["origin_z"]),
+			"span_x": maxf(float(w - 1) * cell, 1.0),
+			"span_z": maxf(float(h - 1) * cell, 1.0),
+			"width": w,
+			"height": h,
+		}
+		srht_loaded = true
+		_srht_status = "loaded"
+		_safe_log("INFO", "RIDE", "Loaded terrain_height: " + terrain_path + " (" + str(w) + "x" + str(h) + " cell=" + ("%.1f" % cell) + "m)")
+		break
 
-	var mask_path: String = "res://routes/%s/terrain_mask.png" % _route_id
-	if FileAccess.file_exists(mask_path):
-		var png_bytes: PackedByteArray = FileAccess.get_file_as_bytes(mask_path)
-		if png_bytes.size() > 8:
-			var img := Image.new()
-			if img.load_png_from_buffer(png_bytes) == OK:
-				_terrain_mask_img = img
-				_terrain_mask_tex = ImageTexture.create_from_image(img)
+	if not srht_loaded:
+		_safe_log("WARN", "RIDE", "terrain_height.bin unavailable; checked: " + "; ".join(srht_errors))
 
-	var world_path: String = "res://routes/%s/sector_world.json" % _route_id
-	if FileAccess.file_exists(world_path):
+	# Keep real=true strictly when both spline and SRHT heightfield loaded cleanly.
+	_is_real_sector = spline_loaded and srht_loaded
+
+	# 3. terrain_mask.png (optional biome splat; raw bytes preferred, ResourceLoader fallback for .ctex APKs)
+	var mask_candidates: Array[String] = _sector_candidate_paths("terrain_mask.png")
+	var mask_errors: PackedStringArray = PackedStringArray()
+	var mask_loaded: bool = false
+	for mask_path in mask_candidates:
+		if FileAccess.file_exists(mask_path):
+			var png_bytes: PackedByteArray = FileAccess.get_file_as_bytes(mask_path)
+			if png_bytes.size() > 8:
+				var img := Image.new()
+				var err: int = img.load_png_from_buffer(png_bytes)
+				if err == OK:
+					_terrain_mask_img = img
+					_terrain_mask_tex = ImageTexture.create_from_image(img)
+					mask_loaded = true
+					_mask_status = "loaded"
+					_safe_log("INFO", "RIDE", "Loaded terrain_mask (raw): " + mask_path + " (" + str(img.get_width()) + "x" + str(img.get_height()) + ", " + str(png_bytes.size()) + " bytes)")
+					break
+				mask_errors.append(mask_path + " (png_decode_err=" + str(err) + ")")
+			else:
+				mask_errors.append(mask_path + " (empty_or_short_bytes=" + str(png_bytes.size()) + ")")
+		else:
+			mask_errors.append(mask_path + " (raw_missing)")
+		if mask_path.begins_with("res://") and ResourceLoader.exists(mask_path):
+			var mask_res: Resource = ResourceLoader.load(mask_path)
+			if mask_res is Texture2D:
+				var tex_img: Image = (mask_res as Texture2D).get_image()
+				if tex_img != null and not tex_img.is_empty():
+					if tex_img.is_compressed():
+						tex_img.decompress()
+					_terrain_mask_img = tex_img
+					_terrain_mask_tex = ImageTexture.create_from_image(tex_img)
+					mask_loaded = true
+					_mask_status = "loaded_res"
+					_safe_log("INFO", "RIDE", "Loaded terrain_mask (resource): " + mask_path + " (" + str(tex_img.get_width()) + "x" + str(tex_img.get_height()) + ")")
+					break
+				mask_errors.append(mask_path + " (resource_image_empty)")
+			else:
+				mask_errors.append(mask_path + " (resource_not_texture2d)")
+
+	if not mask_loaded:
+		_safe_log("WARN", "RIDE", "terrain_mask.png unavailable; checked: " + "; ".join(mask_errors))
+
+	# 4. sector_world.json (optional OSM buildings/landmarks/zones/barriers)
+	var world_candidates: Array[String] = _sector_candidate_paths("sector_world.json")
+	var world_errors: PackedStringArray = PackedStringArray()
+	var world_loaded: bool = false
+	for world_path in world_candidates:
+		if not FileAccess.file_exists(world_path):
+			world_errors.append(world_path + " (missing)")
+			continue
 		var wf := FileAccess.open(world_path, FileAccess.READ)
-		if wf != null:
-			var wp: Variant = JSON.parse_string(wf.get_as_text())
-			if wp is Dictionary:
-				_sector_world = wp as Dictionary
+		if wf == null:
+			world_errors.append(world_path + " (open_err=" + str(FileAccess.get_open_error()) + ")")
+			continue
+		var w_text: String = wf.get_as_text()
+		var wp: Variant = JSON.parse_string(w_text)
+		if not (wp is Dictionary):
+			world_errors.append(world_path + " (invalid_json_or_not_object)")
+			continue
+		_sector_world = wp as Dictionary
+		world_loaded = true
+		_world_status = "loaded"
+		_safe_log("INFO", "RIDE", "Loaded sector_world: " + world_path + " (" + str(w_text.length()) + " bytes)")
+		break
+
+	if not world_loaded:
+		_safe_log("WARN", "RIDE", "sector_world.json unavailable; checked: " + "; ".join(world_errors))
 
 	_safe_log(
 		"INFO",
 		"RIDE",
-		"Sector files (" + _route_id + "): spline=" + ("real" if _is_real_sector else "fallback")
-		+ " srht=" + ("loaded" if not _terrain_grid.is_empty() else "fallback")
-		+ " mask=" + ("loaded" if _terrain_mask_tex != null else "missing")
-		+ " world=" + ("loaded" if not _sector_world.is_empty() else "missing")
+		"Sector files (" + _route_id + "): spline=" + _spline_status
+		+ " srht=" + _srht_status
+		+ " mask=" + _mask_status
+		+ " world=" + _world_status
 	)
 
 
@@ -480,22 +601,27 @@ func _append_core_sample(dist_m: float) -> void:
 
 func _parse_srht_binary(path: String) -> Dictionary:
 	var raw: PackedByteArray = FileAccess.get_file_as_bytes(path)
-	if raw.size() < 28 or raw.slice(0, 4).get_string_from_ascii() != "SRHT":
-		return {}
+	if raw.size() < 28:
+		return {"error": "srht_short_header=" + str(raw.size())}
+	var magic: String = raw.slice(0, 4).get_string_from_ascii()
+	if magic != "SRHT":
+		return {"error": "srht_bad_magic=" + magic}
 	var buf := StreamPeerBuffer.new()
 	buf.data_array = raw
 	buf.big_endian = false
 	buf.seek(4)
-	if buf.get_u32() != 1:
-		return {}
+	var ver: int = buf.get_u32()
+	if ver != 1:
+		return {"error": "srht_bad_version=" + str(ver)}
 	var width: int = buf.get_u32()
 	var height: int = buf.get_u32()
 	var cell_size: float = buf.get_float()
 	var origin_x: float = buf.get_float()
 	var origin_z: float = buf.get_float()
 	var count: int = width * height
-	if raw.size() < 28 + count * 4:
-		return {}
+	var expected: int = 28 + count * 4
+	if width < 2 or height < 2 or raw.size() < expected:
+		return {"error": "srht_truncated got=" + str(raw.size()) + " expected=" + str(expected)}
 	var heights := PackedFloat32Array()
 	heights.resize(count)
 	for i in range(count):
@@ -520,7 +646,7 @@ func _load_optional_sky_texture(plugin_asset_name: String, fallback_path: String
 
 func _setup_environment() -> void:
 	var base_env: Environment = preload(ENV_PRESET_PATH)
-	var env: Environment = base_env.duplicate(true) as Environment
+	var env: Environment = base_env.duplicate(false) as Environment
 	if env == null:
 		env = base_env
 

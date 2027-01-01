@@ -92,6 +92,23 @@ jobs:
         working-directory: core_rs
         run: cargo build -p solride_core
 
+      - name: Build & verify coastal_intro sector artifacts
+        run: |
+          set -euo pipefail
+          python3 map_pipeline/check_raw.py
+          cargo run --release --manifest-path core_rs/Cargo.toml -p solride_map_cli -- \
+            --osm assets/maps/islas-baleares-261225.osm.pbf \
+            --dem assets/maps/output_hh.tif \
+            --out-dir godot_app/routes/coastal_intro \
+            --sector coastal_intro
+          for f in road_spline.json terrain_height.bin terrain_mask.png sector_world.json; do
+            test -s "godot_app/routes/coastal_intro/${f}" || {
+              echo "::error::Missing or empty sector artifact: godot_app/routes/coastal_intro/${f}"
+              exit 1
+            }
+          done
+          ls -lh godot_app/routes/coastal_intro
+
       - name: Build Android BLE shim AAR
         working-directory: platform_shims/android_ble
         run: ./gradlew assembleRelease
@@ -162,7 +179,7 @@ jobs:
           dedicated_server=false
           custom_features=""
           export_filter="all_resources"
-          include_filter="*.json,*.bin"
+          include_filter="routes/*/*,routes/*,*.json,*.bin"
           exclude_filter=""
           export_path="../dist/${APK_NAME}"
           encryption_include_filters=""
@@ -205,6 +222,19 @@ jobs:
           fi
           godot --headless --verbose --path godot_app --export-debug "Android" "../dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
+          echo "Verifying packaged coastal_intro sector artifacts inside APK..."
+          APK_ENTRIES="$(unzip -Z1 "dist/${APK_NAME}")"
+          for f in road_spline.json terrain_height.bin sector_world.json; do
+            if ! printf '%s\n' "$APK_ENTRIES" | grep -q "routes/coastal_intro/${f}"; then
+              echo "::error::Exported APK missing assets/routes/coastal_intro/${f}"
+              exit 1
+            fi
+          done
+          if ! printf '%s\n' "$APK_ENTRIES" | grep -qE "routes/coastal_intro/terrain_mask\.png|terrain_mask\.png\.import|terrain_mask\.png-"; then
+            echo "::error::Exported APK missing terrain_mask.png (raw or imported remap)"
+            exit 1
+          fi
+          printf '%s\n' "$APK_ENTRIES" | grep -E "routes/coastal_intro/|terrain_mask\.png" | head -n 20
           "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs "dist/${APK_NAME}" | grep -E 'Signer #1 certificate SHA-256'
 
       - name: Upload APK workflow artifact
