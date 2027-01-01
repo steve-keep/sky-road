@@ -534,9 +534,9 @@ fn decode_way(
             if collect_world {
                 if k == "building" {
                     is_building = true;
-                } else if k == "natural" && is_supported_natural_zone(v) {
-                    zone_kind = Some(v.clone());
-                } else if k == "landuse" && is_supported_landuse_zone(v) && zone_kind.is_none() {
+                } else if (k == "natural" && is_supported_natural_zone(v))
+                    || (k == "landuse" && is_supported_landuse_zone(v) && zone_kind.is_none())
+                {
                     zone_kind = Some(v.clone());
                 } else if k == "barrier" && is_supported_barrier(v) {
                     barrier_kind = Some(v.clone());

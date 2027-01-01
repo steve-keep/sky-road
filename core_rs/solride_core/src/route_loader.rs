@@ -254,7 +254,11 @@ pub fn find_route(id: &str) -> Option<RouteMeta> {
 /// replacing stub metrics and elevation profile while clamping/pruning out-of-range segments.
 pub fn apply_route_meta_json(route: &mut RouteMeta, json: &str) -> Result<(), String> {
     let parsed = parse_route_meta_json(json)?;
-    if let Some(meta_id) = parsed.id.as_deref().filter(|id| !id.is_empty() && *id != route.id) {
+    if let Some(meta_id) = parsed
+        .id
+        .as_deref()
+        .filter(|id| !id.is_empty() && *id != route.id)
+    {
         return Err(format!(
             "route_meta.json id '{meta_id}' does not match route '{}'",
             route.id
