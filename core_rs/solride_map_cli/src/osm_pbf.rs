@@ -46,7 +46,10 @@ fn is_supported_barrier(value: &str) -> bool {
 }
 
 fn is_tunnel_value(value: &str) -> bool {
-    matches!(value, "yes" | "culvert" | "avalanche_protector" | "building_passage")
+    matches!(
+        value,
+        "yes" | "culvert" | "avalanche_protector" | "building_passage"
+    )
 }
 
 fn edge_key(a: u64, b: u64) -> (u64, u64) {
@@ -817,7 +820,11 @@ pub fn extract_sector_highway_centerline_with_tunnels(
     }
     let tunnel_edge_flags: Vec<bool> = resolved
         .windows(2)
-        .map(|pair| parsed.tunnel_edges.contains(&edge_key(pair[0].0, pair[1].0)))
+        .map(|pair| {
+            parsed
+                .tunnel_edges
+                .contains(&edge_key(pair[0].0, pair[1].0))
+        })
         .collect();
     let points: Vec<GeoPoint> = resolved.into_iter().map(|(_, geo)| geo).collect();
     Ok((

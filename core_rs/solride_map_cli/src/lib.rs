@@ -130,7 +130,10 @@ fn interpolate_tunnel_elevations(
     let mut tunnel_spans: Vec<WorldTunnel> = Vec::with_capacity(spans.len());
     let mut interpolated = 0usize;
     for (start_d, end_d) in spans {
-        tunnel_spans.push(WorldTunnel { start_m: start_d, end_m: end_d });
+        tunnel_spans.push(WorldTunnel {
+            start_m: start_d,
+            end_m: end_d,
+        });
         let left_idx = resampled.iter().rposition(|(d, _)| *d <= start_d);
         let right_idx = resampled.iter().position(|(d, _)| *d >= end_d);
         let (start_i, end_i) = match (left_idx, right_idx) {
@@ -142,7 +145,12 @@ fn interpolate_tunnel_elevations(
         let span = (d1 - d0).max(1e-6);
         let y0 = raw_elevations[start_i];
         let y1 = raw_elevations[end_i];
-        for (idx, elev) in raw_elevations.iter_mut().enumerate().take(end_i).skip(start_i + 1) {
+        for (idx, elev) in raw_elevations
+            .iter_mut()
+            .enumerate()
+            .take(end_i)
+            .skip(start_i + 1)
+        {
             let t = ((resampled[idx].0 - d0) / span).clamp(0.0, 1.0);
             *elev = y0 + (y1 - y0) * t;
             interpolated += 1;
@@ -504,12 +512,8 @@ mod tests {
             .collect();
         // Fake +120 m rock roof over tunnel segment [10.0 m .. 30.0 m].
         let mut elev = vec![50.0, 50.0, 52.0, 170.0, 172.0, 170.0, 56.0, 56.0, 56.0];
-        let (spans, count) = interpolate_tunnel_elevations(
-            &resampled,
-            &projected,
-            &[false, true, false],
-            &mut elev,
-        );
+        let (spans, count) =
+            interpolate_tunnel_elevations(&resampled, &projected, &[false, true, false], &mut elev);
         assert_eq!(spans.len(), 1);
         assert!((spans[0].start_m - 10.0).abs() < 1e-6);
         assert!((spans[0].end_m - 30.0).abs() < 1e-6);
