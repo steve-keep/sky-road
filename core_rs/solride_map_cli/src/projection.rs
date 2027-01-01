@@ -23,14 +23,63 @@ pub struct BBox {
     pub max_lon: f64,
 }
 
+/// Canonical identifiers for the four bundled Mallorca sectors built by `solride_map_cli`.
+pub const ALL_SECTOR_IDS: &[&str] = &[
+    "coastal_intro",
+    "coll_de_soller",
+    "cap_de_formentor",
+    "sa_calobra",
+];
+
 impl BBox {
-    /// Default ~2.5 km Coastal Intro Loop target window along Palma Bay, Mallorca.
+    /// Default ~4.4 km Coastal Intro Loop target window along Palma Bay, Mallorca.
     pub fn coastal_intro_sector() -> Self {
         Self {
             min_lat: 39.500,
             max_lat: 39.532,
             min_lon: 2.725,
             max_lon: 2.765,
+        }
+    }
+
+    /// Coll de Sóller (Ma-11A) switchback pass between Bunyola and Sóller in Serra de Tramuntana.
+    pub fn coll_de_soller_sector() -> Self {
+        Self {
+            min_lat: 39.705,
+            max_lat: 39.756,
+            min_lon: 2.668,
+            max_lon: 2.720,
+        }
+    }
+
+    /// Cap de Formentor (Ma-2210) cliffside peninsula sector from Mirador d'Es Colomer toward the cape.
+    pub fn cap_de_formentor_sector() -> Self {
+        Self {
+            min_lat: 39.922,
+            max_lat: 39.962,
+            min_lon: 3.115,
+            max_lon: 3.195,
+        }
+    }
+
+    /// Sa Calobra (Ma-2141) hairpin descent/climb sector spanning Port de Sa Calobra to Coll dels Reis.
+    pub fn sa_calobra_sector() -> Self {
+        Self {
+            min_lat: 39.814,
+            max_lat: 39.855,
+            min_lon: 2.794,
+            max_lon: 2.838,
+        }
+    }
+
+    /// Resolves a sector bounding box by canonical route ID.
+    pub fn for_sector(sector_id: &str) -> Option<Self> {
+        match sector_id {
+            "coastal_intro" => Some(Self::coastal_intro_sector()),
+            "coll_de_soller" => Some(Self::coll_de_soller_sector()),
+            "cap_de_formentor" => Some(Self::cap_de_formentor_sector()),
+            "sa_calobra" => Some(Self::sa_calobra_sector()),
+            _ => None,
         }
     }
 
@@ -265,5 +314,26 @@ mod tests {
         let bbox = BBox::coastal_intro_sector();
         assert!(bbox.contains(39.515, 2.745));
         assert!(!bbox.contains(39.80, 2.745));
+    }
+
+    #[test]
+    fn all_four_sector_bboxes_lie_inside_mallorca_dem() {
+        // Verified Copernicus DEM bounds: lat [39.2400, 39.9800], lon [2.2800, 3.5000].
+        for id in ALL_SECTOR_IDS {
+            let bbox = BBox::for_sector(id).unwrap_or_else(|| panic!("missing bbox for {id}"));
+            assert!(bbox.min_lat < bbox.max_lat, "lat ordering for {id}");
+            assert!(bbox.min_lon < bbox.max_lon, "lon ordering for {id}");
+            assert!(
+                bbox.min_lat >= 39.24 && bbox.max_lat <= 39.98,
+                "lat out of DEM bounds for {id}: {:?}",
+                bbox
+            );
+            assert!(
+                bbox.min_lon >= 2.28 && bbox.max_lon <= 3.50,
+                "lon out of DEM bounds for {id}: {:?}",
+                bbox
+            );
+        }
+        assert!(BBox::for_sector("unknown_sector").is_none());
     }
 }

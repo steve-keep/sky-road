@@ -197,6 +197,25 @@ func _build_card(route: Dictionary, index: int) -> Button:
 	DesignTokens.apply_tabular_numerals(metrics)
 	meta_row.add_child(metrics)
 
+	var is_real := str(route.get("data_source", "stub")) == "real"
+	var src_color := DesignTokens.BRAND_MINT if is_real else DesignTokens.BRAND_AMBER
+	var src_bg := Color(0.18, 0.77, 0.71, 0.20) if is_real else Color(0.96, 0.62, 0.04, 0.18)
+	var src_chip := PanelContainer.new()
+	src_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	src_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	src_chip.add_theme_stylebox_override(
+		"panel",
+		DesignTokens.make_stylebox(src_bg, src_color, 1, DesignTokens.RADIUS_SM, 6, 1)
+	)
+	meta_row.add_child(src_chip)
+
+	var src_lbl := Label.new()
+	src_lbl.text = "REAL" if is_real else "FALLBACK"
+	src_lbl.add_theme_font_size_override("font_size", 11)
+	src_lbl.add_theme_color_override("font_color", src_color)
+	src_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	src_chip.add_child(src_lbl)
+
 	card.set_meta("glass_mat", glass_mat)
 	card.set_meta("dist_label", dist_label)
 	card.set_meta("selected_chip", selected_chip)

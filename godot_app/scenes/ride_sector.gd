@@ -49,6 +49,7 @@ var _spline_status: String = "fallback"
 var _srht_status: String = "fallback"
 var _mask_status: String = "missing"
 var _world_status: String = "missing"
+var _meta_status: String = "missing"
 
 var _sky_shader: Shader = null
 var _terrain_shader: Shader = null
@@ -169,6 +170,7 @@ func _run_staged_load() -> void:
 		+ " srht=" + _srht_status
 		+ " mask=" + _mask_status
 		+ " world=" + _world_status
+		+ " meta=" + _meta_status
 		+ " bld=" + str(bld_count)
 		+ " bld_culled=" + str(bld_culled)
 		+ " bar=" + str(bar_count)
@@ -351,6 +353,7 @@ func _load_sector_data() -> void:
 	_srht_status = "fallback"
 	_mask_status = "missing"
 	_world_status = "missing"
+	_meta_status = "missing"
 
 	# 1. road_spline.json (required for real=true)
 	var spline_candidates: Array[String] = _sector_candidate_paths("road_spline.json")
@@ -493,6 +496,25 @@ func _load_sector_data() -> void:
 	if not world_loaded:
 		_safe_log("WARN", "RIDE", "sector_world.json unavailable; checked: " + "; ".join(world_errors))
 
+	# 5. route_meta.json (optional route summary metadata; does not gate real=true)
+	var meta_candidates: Array[String] = _sector_candidate_paths("route_meta.json")
+	var meta_loaded: bool = false
+	for meta_path in meta_candidates:
+		if not FileAccess.file_exists(meta_path):
+			continue
+		var mf := FileAccess.open(meta_path, FileAccess.READ)
+		if mf == null:
+			continue
+		var m_text: String = mf.get_as_text()
+		var mp: Variant = JSON.parse_string(m_text)
+		if mp is Dictionary:
+			_meta_status = "loaded"
+			meta_loaded = true
+			_safe_log("INFO", "RIDE", "Loaded route_meta: " + meta_path + " (" + str(m_text.length()) + " bytes)")
+			break
+	if not meta_loaded:
+		_safe_log("INFO", "RIDE", "route_meta.json absent for " + _route_id + " (optional)")
+
 	_safe_log(
 		"INFO",
 		"RIDE",
@@ -500,6 +522,7 @@ func _load_sector_data() -> void:
 		+ " srht=" + _srht_status
 		+ " mask=" + _mask_status
 		+ " world=" + _world_status
+		+ " meta=" + _meta_status
 	)
 
 

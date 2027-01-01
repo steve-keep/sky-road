@@ -727,11 +727,20 @@ fn parse_pbf(pbf_bytes: &[u8], bbox: BBox, collect_world: bool) -> Result<Parsed
     Ok(parsed)
 }
 
-/// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`.
-pub fn extract_sector_highway_centerline(
+/// Diagnostics reported when stitching a sector's cyclable OSM centerline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CenterlineStats {
+    pub ways_in_bbox: usize,
+    pub stitched_nodes: usize,
+    pub resolved_nodes: usize,
+}
+
+/// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`,
+/// returning both ordered coordinates and stitching diagnostics.
+pub fn extract_sector_highway_centerline_with_stats(
     pbf_bytes: &[u8],
     bbox: BBox,
-) -> Result<Vec<GeoPoint>, String> {
+) -> Result<(Vec<GeoPoint>, CenterlineStats), String> {
     let parsed = parse_pbf(pbf_bytes, bbox, false)?;
     let sector_ways: Vec<Vec<u64>> = parsed
         .highway_ways
@@ -754,18 +763,42 @@ pub fn extract_sector_highway_centerline(
         })
         .collect();
 
-    if sector_ways.is_empty() {
-        return Err("No cyclable OSM highway ways found inside target sector bbox".to_string());
+    let ways_in_bbox = sector_ways.len();
+    if ways_in_bbox == 0 {
+        return Err(format!(
+            "No cyclable OSM highway ways found inside bbox lat[{:.4}..{:.4}] lon[{:.4}..{:.4}]",
+            bbox.min_lat, bbox.max_lat, bbox.min_lon, bbox.max_lon
+        ));
     }
 
     let stitched_ids = stitch_way_segments(&sector_ways);
+    let stitched_nodes = stitched_ids.len();
     let points: Vec<GeoPoint> = stitched_ids
         .into_iter()
         .filter_map(|id| parsed.nodes.get(&id).copied())
         .collect();
-    if points.len() < 2 {
-        return Err("Stitched centerline contained fewer than 2 resolved nodes".to_string());
+    let resolved_nodes = points.len();
+    if resolved_nodes < 2 {
+        return Err(format!(
+            "Stitched centerline contained fewer than 2 resolved nodes (ways_in_bbox={ways_in_bbox}, stitched_nodes={stitched_nodes}, resolved_nodes={resolved_nodes})"
+        ));
     }
+    Ok((
+        points,
+        CenterlineStats {
+            ways_in_bbox,
+            stitched_nodes,
+            resolved_nodes,
+        },
+    ))
+}
+
+/// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`.
+pub fn extract_sector_highway_centerline(
+    pbf_bytes: &[u8],
+    bbox: BBox,
+) -> Result<Vec<GeoPoint>, String> {
+    let (points, _) = extract_sector_highway_centerline_with_stats(pbf_bytes, bbox)?;
     Ok(points)
 }
 

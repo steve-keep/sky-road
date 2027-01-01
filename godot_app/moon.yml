@@ -43,13 +43,9 @@ tasks:
       cache: false
       runInCI: false
 
-  # Optional pre-export check verifying generated coastal_intro sector artifacts exist.
+  # Optional pre-export check verifying all 4 generated Mallorca sector bundles exist and validate.
   verify-routes:
-    script: |
-      for f in road_spline.json terrain_height.bin terrain_mask.png sector_world.json; do
-        test -s "routes/coastal_intro/$f" || { echo "ERROR: Missing routes/coastal_intro/$f (run: moon run map-pipeline:build-sector)"; exit 1; }
-      done
-      echo "OK: coastal_intro sector artifacts present."
+    command: 'python3 validate_assets.py --require-routes'
     options:
       cache: false
       runInCI: false

@@ -7,9 +7,14 @@ pub mod smoothing;
 pub mod terrain;
 
 use dem::DemGrid;
-use osm_pbf::{extract_sector_highway_centerline, extract_sector_world};
+use osm_pbf::{
+    extract_sector_highway_centerline_with_stats, extract_sector_world, CenterlineStats,
+};
 use projection::{resample_polyline, BBox, LocalProjection};
-use smoothing::{build_road_spline, serialize_road_spline_json};
+use smoothing::{
+    build_road_spline, build_route_summary_meta, serialize_road_spline_json,
+    serialize_route_meta_json, RouteSummaryMeta, DEFAULT_META_PROFILE_POINTS,
+};
 use std::fs;
 use std::path::Path;
 use terrain::{
@@ -42,6 +47,29 @@ impl Default for SectorBuildConfig {
     }
 }
 
+impl SectorBuildConfig {
+    /// Builds a config with sector-specific bounding box and mobile-safe terrain resolution.
+    pub fn for_sector(sector_id: &str) -> Option<Self> {
+        let bbox = BBox::for_sector(sector_id)?;
+        let cell_size_m = match sector_id {
+            "coastal_intro" => 6.0,
+            "coll_de_soller" | "sa_calobra" => 10.0,
+            "cap_de_formentor" => 12.0,
+            _ => return None,
+        };
+        Some(Self {
+            sector_id: sector_id.to_string(),
+            bbox,
+            resample_interval_m: DEFAULT_RESAMPLE_INTERVAL_M,
+            max_grade_pct: DEFAULT_MAX_GRADE_PCT,
+            terrain: TerrainConfig {
+                cell_size_m,
+                ..TerrainConfig::default()
+            },
+        })
+    }
+}
+
 /// Complete offline output bundle emitted for a single sector.
 #[derive(Debug, Clone)]
 pub struct SectorArtifacts {
@@ -49,7 +77,10 @@ pub struct SectorArtifacts {
     pub terrain_height_bin: Vec<u8>,
     pub terrain_mask_png: Vec<u8>,
     pub sector_world_json: String,
+    pub route_meta_json: String,
+    pub route_meta: RouteSummaryMeta,
     pub waypoint_count: usize,
+    pub centerline_stats: CenterlineStats,
     pub diagnostics: TerrainDiagnostics,
 }
 
@@ -60,14 +91,15 @@ pub fn cli_banner() -> String {
     )
 }
 
-/// Runs the full pipeline emitting spline, SRHT heightfield, biome mask PNG, and world JSON.
+/// Runs the full pipeline emitting spline, SRHT heightfield, biome mask PNG, world JSON, and route_meta.json.
 pub fn build_sector_bundle(
     osm_pbf_bytes: &[u8],
     dem_geotiff_bytes: &[u8],
     config: &SectorBuildConfig,
 ) -> Result<SectorArtifacts, String> {
     let dem = DemGrid::from_geotiff_bytes(dem_geotiff_bytes)?;
-    let centerline_geo = extract_sector_highway_centerline(osm_pbf_bytes, config.bbox)?;
+    let (centerline_geo, centerline_stats) =
+        extract_sector_highway_centerline_with_stats(osm_pbf_bytes, config.bbox)?;
     let origin = centerline_geo[0];
     let proj = LocalProjection::from_origin(origin);
     let projected: Vec<_> = centerline_geo.iter().map(|g| proj.project(*g)).collect();
@@ -84,6 +116,9 @@ pub fn build_sector_bundle(
 
     let spline = build_road_spline(&resampled, &raw_elevations, config.max_grade_pct)?;
     let road_spline_json = serialize_road_spline_json(&spline);
+    let route_meta =
+        build_route_summary_meta(&config.sector_id, &spline, DEFAULT_META_PROFILE_POINTS)?;
+    let route_meta_json = serialize_route_meta_json(&route_meta);
     let terrain = build_carved_terrain(&spline, &proj, &dem, &config.terrain)?;
     let diagnostics = diagnose_terrain(&terrain, &spline, &config.terrain, WATER_PLANE_Y_M);
     let terrain_mask = build_terrain_mask(&terrain, &spline, &config.terrain)?;
@@ -102,7 +137,10 @@ pub fn build_sector_bundle(
         terrain_height_bin: terrain.to_bytes(),
         terrain_mask_png,
         sector_world_json: sector_world.to_json(),
+        route_meta_json,
+        route_meta,
         waypoint_count: spline.len(),
+        centerline_stats,
         diagnostics,
     })
 }
@@ -121,7 +159,7 @@ pub fn build_sector_artifacts(
     ))
 }
 
-/// Reads raw files from disk and writes all 4 deterministic sector artifacts to `out_dir`.
+/// Reads raw files from disk and writes all 5 deterministic sector artifacts to `out_dir`.
 pub fn build_sector_to_dir(
     osm_path: &Path,
     dem_path: &Path,
@@ -146,6 +184,25 @@ pub fn build_sector_to_dir(
         .map_err(|e| format!("Failed writing terrain_mask.png: {e}"))?;
     fs::write(out_dir.join("sector_world.json"), bundle.sector_world_json)
         .map_err(|e| format!("Failed writing sector_world.json: {e}"))?;
+    fs::write(out_dir.join("route_meta.json"), bundle.route_meta_json)
+        .map_err(|e| format!("Failed writing route_meta.json: {e}"))?;
+    println!(
+        "[STITCH] sector={} ways_in_bbox={} stitched_nodes={} resolved_nodes={}",
+        config.sector_id,
+        bundle.centerline_stats.ways_in_bbox,
+        bundle.centerline_stats.stitched_nodes,
+        bundle.centerline_stats.resolved_nodes
+    );
+    println!(
+        "[META] sector={} dist_m={:.1} gain_m={:.1} loss_m={:.1} avg_grade={:.2}% max_grade={:.2}% profile_pts={}",
+        bundle.route_meta.id,
+        bundle.route_meta.distance_m,
+        bundle.route_meta.elevation_gain_m,
+        bundle.route_meta.elevation_loss_m,
+        bundle.route_meta.avg_grade_pct,
+        bundle.route_meta.max_grade_pct,
+        bundle.route_meta.elevation_profile.len()
+    );
     println!("[DIAG] {}", bundle.diagnostics.format_summary());
     Ok(bundle.waypoint_count)
 }
@@ -168,6 +225,19 @@ mod tests {
         assert_eq!(cfg.sector_id, "coastal_intro");
         assert!((cfg.resample_interval_m - 5.0).abs() < 1e-6);
         assert!((cfg.terrain.buffer_m - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn for_sector_resolves_all_four_mallorca_routes() {
+        let coastal = SectorBuildConfig::for_sector("coastal_intro").expect("coastal");
+        assert!((coastal.terrain.cell_size_m - 6.0).abs() < 1e-6);
+        let soller = SectorBuildConfig::for_sector("coll_de_soller").expect("soller");
+        assert!((soller.terrain.cell_size_m - 10.0).abs() < 1e-6);
+        let formentor = SectorBuildConfig::for_sector("cap_de_formentor").expect("formentor");
+        assert!((formentor.terrain.cell_size_m - 12.0).abs() < 1e-6);
+        let calobra = SectorBuildConfig::for_sector("sa_calobra").expect("calobra");
+        assert!((calobra.terrain.cell_size_m - 10.0).abs() < 1e-6);
+        assert!(SectorBuildConfig::for_sector("unknown_sector").is_none());
     }
 
     #[test]
@@ -303,7 +373,21 @@ mod tests {
         };
         let bundle = build_sector_bundle(&pbf, &tif, &cfg).expect("bundle built");
         assert!(bundle.waypoint_count >= 5);
+        assert!(bundle.centerline_stats.ways_in_bbox >= 1);
+        assert!(bundle.centerline_stats.resolved_nodes >= 2);
         assert!(bundle.road_spline_json.contains("\"distance_m\""));
+        assert!(bundle
+            .route_meta_json
+            .contains("\"schema_version\": 1"));
+        assert!(bundle
+            .route_meta_json
+            .contains("\"id\": \"coastal_intro\""));
+        assert!(bundle
+            .route_meta_json
+            .contains("\"data_source\": \"real\""));
+        assert!(bundle
+            .route_meta_json
+            .contains("\"elevation_profile\": ["));
         assert_eq!(
             &bundle.terrain_mask_png[0..8],
             &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
@@ -316,6 +400,12 @@ mod tests {
         let loaded = solride_core::spline::RoadSpline::from_json(&bundle.road_spline_json)
             .expect("core parses json");
         assert_eq!(loaded.points().len(), bundle.waypoint_count);
+
+        let mut core_route =
+            solride_core::route_loader::find_route("coastal_intro").expect("core route exists");
+        solride_core::route_loader::apply_route_meta_json(&mut core_route, &bundle.route_meta_json)
+            .expect("core parses emitted route_meta.json");
+        assert_eq!(core_route.data_source, solride_core::route_loader::DATA_SOURCE_REAL);
 
         let (json, bin, count) =
             build_sector_artifacts(&pbf, &tif, &cfg).expect("legacy wrapper ok");

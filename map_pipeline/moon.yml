@@ -49,8 +49,133 @@ tasks:
       - '/godot_app/routes/coastal_intro/terrain_height.bin'
       - '/godot_app/routes/coastal_intro/terrain_mask.png'
       - '/godot_app/routes/coastal_intro/sector_world.json'
+      - '/godot_app/routes/coastal_intro/route_meta.json'
     options:
       cache: true
+      runInCI: false
+
+  build-coastal-intro:
+    deps:
+      - 'build-sector'
+    command: 'noop'
+    options:
+      cache: false
+      runInCI: false
+
+  build-coll-de-soller:
+    deps:
+      - 'check-raw'
+    command:
+      - 'cargo'
+      - 'run'
+      - '--release'
+      - '--manifest-path'
+      - '../core_rs/Cargo.toml'
+      - '-p'
+      - 'solride_map_cli'
+      - '--'
+      - '--osm'
+      - '../assets/maps/islas-baleares-261225.osm.pbf'
+      - '--dem'
+      - '../assets/maps/output_hh.tif'
+      - '--out-dir'
+      - '../godot_app/routes/coll_de_soller'
+      - '--sector'
+      - 'coll_de_soller'
+    inputs:
+      - '/assets/maps/islas-baleares-261225.osm.pbf'
+      - '/assets/maps/output_hh.tif'
+      - '/core_rs/solride_map_cli/src/**/*'
+      - '/core_rs/solride_map_cli/Cargo.toml'
+    outputs:
+      - '/godot_app/routes/coll_de_soller/road_spline.json'
+      - '/godot_app/routes/coll_de_soller/terrain_height.bin'
+      - '/godot_app/routes/coll_de_soller/terrain_mask.png'
+      - '/godot_app/routes/coll_de_soller/sector_world.json'
+      - '/godot_app/routes/coll_de_soller/route_meta.json'
+    options:
+      cache: true
+      runInCI: false
+
+  build-cap-de-formentor:
+    deps:
+      - 'check-raw'
+    command:
+      - 'cargo'
+      - 'run'
+      - '--release'
+      - '--manifest-path'
+      - '../core_rs/Cargo.toml'
+      - '-p'
+      - 'solride_map_cli'
+      - '--'
+      - '--osm'
+      - '../assets/maps/islas-baleares-261225.osm.pbf'
+      - '--dem'
+      - '../assets/maps/output_hh.tif'
+      - '--out-dir'
+      - '../godot_app/routes/cap_de_formentor'
+      - '--sector'
+      - 'cap_de_formentor'
+    inputs:
+      - '/assets/maps/islas-baleares-261225.osm.pbf'
+      - '/assets/maps/output_hh.tif'
+      - '/core_rs/solride_map_cli/src/**/*'
+      - '/core_rs/solride_map_cli/Cargo.toml'
+    outputs:
+      - '/godot_app/routes/cap_de_formentor/road_spline.json'
+      - '/godot_app/routes/cap_de_formentor/terrain_height.bin'
+      - '/godot_app/routes/cap_de_formentor/terrain_mask.png'
+      - '/godot_app/routes/cap_de_formentor/sector_world.json'
+      - '/godot_app/routes/cap_de_formentor/route_meta.json'
+    options:
+      cache: true
+      runInCI: false
+
+  build-sa-calobra:
+    deps:
+      - 'check-raw'
+    command:
+      - 'cargo'
+      - 'run'
+      - '--release'
+      - '--manifest-path'
+      - '../core_rs/Cargo.toml'
+      - '-p'
+      - 'solride_map_cli'
+      - '--'
+      - '--osm'
+      - '../assets/maps/islas-baleares-261225.osm.pbf'
+      - '--dem'
+      - '../assets/maps/output_hh.tif'
+      - '--out-dir'
+      - '../godot_app/routes/sa_calobra'
+      - '--sector'
+      - 'sa_calobra'
+    inputs:
+      - '/assets/maps/islas-baleares-261225.osm.pbf'
+      - '/assets/maps/output_hh.tif'
+      - '/core_rs/solride_map_cli/src/**/*'
+      - '/core_rs/solride_map_cli/Cargo.toml'
+    outputs:
+      - '/godot_app/routes/sa_calobra/road_spline.json'
+      - '/godot_app/routes/sa_calobra/terrain_height.bin'
+      - '/godot_app/routes/sa_calobra/terrain_mask.png'
+      - '/godot_app/routes/sa_calobra/sector_world.json'
+      - '/godot_app/routes/sa_calobra/route_meta.json'
+    options:
+      cache: true
+      runInCI: false
+
+  build-all-sectors:
+    deps:
+      - 'build-coastal-intro'
+      - 'build-coll-de-soller'
+      - 'build-cap-de-formentor'
+      - 'build-sa-calobra'
+    command: 'noop'
+    options:
+      cache: false
       runInCI: false
 
   check:

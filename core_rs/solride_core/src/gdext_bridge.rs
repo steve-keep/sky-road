@@ -8,6 +8,7 @@ use crate::ftms::{
 use crate::route_loader::{self, RouteMeta};
 use crate::spline::{RoadSpline, SplineCursor};
 use godot::prelude::*;
+use std::collections::HashMap;
 
 fn device_to_dict(device: &TrainerDevice) -> Dictionary {
     dict! {
@@ -86,6 +87,7 @@ fn route_to_dict(route: &RouteMeta) -> Dictionary {
         "difficulty": route.difficulty.as_str(),
         "asset_bundle_path": route.asset_bundle_path.as_str(),
         "osm_attribution": route.osm_attribution.as_str(),
+        "data_source": route.data_source.as_str(),
         "segments": segments,
         "elevation_profile": profile,
     }
@@ -98,6 +100,7 @@ struct SolRideCore {
     transport: MockBleTransport,
     road_spline: Option<RoadSpline>,
     spline_cursor: SplineCursor,
+    route_meta_overrides: HashMap<String, String>,
 }
 
 #[godot_api]
@@ -111,9 +114,26 @@ impl SolRideCore {
     }
 
     #[func]
+    fn register_route_meta(&mut self, route_id: GString, json_str: GString) -> bool {
+        let id = route_id.to_string();
+        let json = json_str.to_string();
+        let Some(mut candidate) = route_loader::find_route(&id) else {
+            return false;
+        };
+        if route_loader::apply_route_meta_json(&mut candidate, &json).is_err() {
+            return false;
+        }
+        self.route_meta_overrides.insert(id, json);
+        true
+    }
+
+    #[func]
     fn list_routes(&self) -> Array<Dictionary> {
         let mut out = Array::<Dictionary>::new();
-        for route in route_loader::list_routes() {
+        for mut route in route_loader::list_routes() {
+            if let Some(json) = self.route_meta_overrides.get(&route.id) {
+                let _ = route_loader::apply_route_meta_json(&mut route, json);
+            }
             out.push(&route_to_dict(&route));
         }
         out
@@ -205,7 +225,12 @@ impl SolRideCore {
     #[func]
     fn load_route_fallback_spline(&mut self, route_id: GString) -> bool {
         let target = route_id.to_string();
-        let routes = route_loader::list_routes();
+        let mut routes = route_loader::list_routes();
+        for route in &mut routes {
+            if let Some(json) = self.route_meta_overrides.get(&route.id) {
+                let _ = route_loader::apply_route_meta_json(route, json);
+            }
+        }
         let found = routes
             .iter()
             .find(|r| r.id == target)

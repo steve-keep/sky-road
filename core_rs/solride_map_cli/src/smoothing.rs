@@ -96,6 +96,150 @@ pub fn build_road_spline(
     Ok(waypoints)
 }
 
+/// Default number of downsampled elevation profile points emitted into `route_meta.json`.
+pub const DEFAULT_META_PROFILE_POINTS: usize = 28;
+pub const ROUTE_META_SCHEMA_VERSION: u32 = 1;
+
+/// Single downsampled elevation chart point in `route_meta.json`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RouteProfilePoint {
+    pub dist_m: f64,
+    pub elevation_m: f64,
+    pub grade_pct: f64,
+}
+
+/// Compact summary bundle serialized to `route_meta.json` alongside each built sector.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteSummaryMeta {
+    pub id: String,
+    pub waypoint_count: usize,
+    pub distance_m: f64,
+    pub elevation_gain_m: f64,
+    pub elevation_loss_m: f64,
+    pub min_elevation_m: f64,
+    pub max_elevation_m: f64,
+    pub avg_grade_pct: f64,
+    pub max_grade_pct: f64,
+    pub elevation_profile: Vec<RouteProfilePoint>,
+}
+
+/// Computes route summary stats and a deterministic downsampled elevation profile from `waypoints`.
+pub fn build_route_summary_meta(
+    sector_id: &str,
+    waypoints: &[SplineWaypoint],
+    max_profile_points: usize,
+) -> Result<RouteSummaryMeta, String> {
+    if waypoints.len() < 2 {
+        return Err("Cannot build route_meta.json from fewer than 2 waypoints".to_string());
+    }
+    let distance_m = waypoints
+        .last()
+        .map(|w| w.distance_m)
+        .unwrap_or(0.0)
+        .max(0.0);
+    if distance_m <= 0.0 {
+        return Err("Cannot build route_meta.json with zero total distance".to_string());
+    }
+
+    let mut gain_m = 0.0;
+    let mut loss_m = 0.0;
+    let mut min_elev = f64::INFINITY;
+    let mut max_elev = f64::NEG_INFINITY;
+    let mut max_grade_pct = 0.0f64;
+
+    for (i, wp) in waypoints.iter().enumerate() {
+        min_elev = min_elev.min(wp.y);
+        max_elev = max_elev.max(wp.y);
+        max_grade_pct = max_grade_pct.max(wp.grade_pct.abs());
+        if i > 0 {
+            let dy = wp.y - waypoints[i - 1].y;
+            if dy > 0.0 {
+                gain_m += dy;
+            } else {
+                loss_m += -dy;
+            }
+        }
+    }
+
+    let avg_grade_pct = ((gain_m / distance_m) * 100.0).min(max_grade_pct);
+    let target_pts = max_profile_points.clamp(2, waypoints.len());
+    let mut profile = Vec::with_capacity(target_pts);
+    let last_idx = waypoints.len() - 1;
+    let denom = (target_pts - 1) as f64;
+    for s in 0..target_pts {
+        let idx = ((s as f64 / denom) * last_idx as f64).round() as usize;
+        let wp = waypoints[idx.min(last_idx)];
+        profile.push(RouteProfilePoint {
+            dist_m: wp.distance_m,
+            elevation_m: wp.y,
+            grade_pct: wp.grade_pct,
+        });
+    }
+
+    Ok(RouteSummaryMeta {
+        id: sector_id.to_string(),
+        waypoint_count: waypoints.len(),
+        distance_m,
+        elevation_gain_m: gain_m,
+        elevation_loss_m: loss_m,
+        min_elevation_m: min_elev,
+        max_elevation_m: max_elev,
+        avg_grade_pct,
+        max_grade_pct,
+        elevation_profile: profile,
+    })
+}
+
+/// Serializes `RouteSummaryMeta` as compact, deterministic JSON (`route_meta.json`).
+pub fn serialize_route_meta_json(meta: &RouteSummaryMeta) -> String {
+    let mut out = String::from("{\n");
+    out.push_str(&format!(
+        "  \"schema_version\": {ROUTE_META_SCHEMA_VERSION},\n"
+    ));
+    out.push_str(&format!("  \"id\": \"{}\",\n", meta.id));
+    out.push_str("  \"data_source\": \"real\",\n");
+    out.push_str(&format!("  \"waypoint_count\": {},\n", meta.waypoint_count));
+    out.push_str(&format!("  \"distance_m\": {:.1},\n", meta.distance_m));
+    out.push_str(&format!(
+        "  \"elevation_gain_m\": {:.1},\n",
+        meta.elevation_gain_m
+    ));
+    out.push_str(&format!(
+        "  \"elevation_loss_m\": {:.1},\n",
+        meta.elevation_loss_m
+    ));
+    out.push_str(&format!(
+        "  \"min_elevation_m\": {:.1},\n",
+        meta.min_elevation_m
+    ));
+    out.push_str(&format!(
+        "  \"max_elevation_m\": {:.1},\n",
+        meta.max_elevation_m
+    ));
+    out.push_str(&format!(
+        "  \"avg_grade_pct\": {:.2},\n",
+        meta.avg_grade_pct
+    ));
+    out.push_str(&format!(
+        "  \"max_grade_pct\": {:.2},\n",
+        meta.max_grade_pct
+    ));
+    out.push_str("  \"elevation_profile\": [\n");
+    for (i, pt) in meta.elevation_profile.iter().enumerate() {
+        let comma = if i + 1 < meta.elevation_profile.len() {
+            ","
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "    {{\"dist_m\": {:.1}, \"elevation_m\": {:.1}, \"grade_pct\": {:.2}}}{comma}\n",
+            pt.dist_m, pt.elevation_m, pt.grade_pct
+        ));
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
 /// Serializes waypoints as a clean JSON array matching the Sprint 3 `road_spline.json` schema.
 pub fn serialize_road_spline_json(waypoints: &[SplineWaypoint]) -> String {
     let mut out = String::from("[\n");
@@ -153,5 +297,36 @@ mod tests {
             .collect();
         let bad_elev = vec![0.0, 0.0, 0.0, 20.0, 20.0, 20.0];
         assert!(build_road_spline(&resampled, &bad_elev, 25.0).is_err());
+    }
+
+    #[test]
+    fn route_summary_meta_computes_gain_loss_and_downsamples_profile() {
+        let resampled: Vec<(f64, Point2D)> = (0..60)
+            .map(|i| {
+                let d = i as f64 * 10.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+        let raw_elev: Vec<f64> = (0..60)
+            .map(|i| 10.0 + (i as f64 * 0.4) + if i > 40 { -0.6 * (i - 40) as f64 } else { 0.0 })
+            .collect();
+        let spline = build_road_spline(&resampled, &raw_elev, 25.0).expect("valid spline");
+        let meta =
+            build_route_summary_meta("coastal_intro", &spline, DEFAULT_META_PROFILE_POINTS)
+                .expect("meta built");
+        assert_eq!(meta.id, "coastal_intro");
+        assert_eq!(meta.waypoint_count, 60);
+        assert!((meta.distance_m - 590.0).abs() < 1e-6);
+        assert!(meta.elevation_gain_m > 10.0);
+        assert!(meta.elevation_loss_m > 1.0);
+        assert!(meta.max_grade_pct >= meta.avg_grade_pct);
+        assert_eq!(meta.elevation_profile.len(), DEFAULT_META_PROFILE_POINTS);
+        assert_eq!(meta.elevation_profile[0].dist_m, 0.0);
+        assert!((meta.elevation_profile.last().unwrap().dist_m - 590.0).abs() < 1e-6);
+
+        let json = serialize_route_meta_json(&meta);
+        assert!(json.contains("\"schema_version\": 1"));
+        assert!(json.contains("\"data_source\": \"real\""));
+        assert!(json.contains("\"elevation_profile\": ["));
     }
 }

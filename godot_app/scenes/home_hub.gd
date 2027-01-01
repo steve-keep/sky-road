@@ -100,6 +100,19 @@ func _ready() -> void:
 
 	var routes := _catalog.list_routes()
 	_safe_log("INFO", "HOME", "HomeHub ready: routes=%d trainer=%s" % [routes.size(), str(initial_state.get("kind", "?"))])
+	for r in routes:
+		if r is Dictionary:
+			var rd: Dictionary = r as Dictionary
+			_safe_log(
+				"INFO",
+				"HOME",
+				"Route catalog entry: id=%s source=%s km=%.2f elev_m=%d" % [
+					str(rd.get("id", "?")),
+					str(rd.get("data_source", "stub")),
+					float(rd.get("distance_m", 0.0)) / 1000.0,
+					int(round(float(rd.get("elevation_gain_m", 0.0)))),
+				]
+			)
 	_carousel.set_routes(routes)
 	if routes.is_empty():
 		_elevation_card.set_route({})

@@ -11,6 +11,9 @@ signal preview_requested
 var _title_label: Label
 var _difficulty_label: Label
 var _difficulty_style: StyleBoxFlat
+var _source_chip: PanelContainer
+var _source_label: Label
+var _source_style: StyleBoxFlat
 var _distance_label: Label
 var _elevation_label: Label
 var _time_label: Label
@@ -101,6 +104,25 @@ func _ready() -> void:
 	_difficulty_label.add_theme_font_size_override("font_size", 16)
 	_difficulty_label.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	chip.add_child(_difficulty_label)
+
+	_source_chip = PanelContainer.new()
+	_source_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_source_style = DesignTokens.make_stylebox(
+		Color(0.96, 0.62, 0.04, 0.20),
+		DesignTokens.BRAND_AMBER,
+		1,
+		DesignTokens.RADIUS_SM,
+		10,
+		4
+	)
+	_source_chip.add_theme_stylebox_override("panel", _source_style)
+	title_row.add_child(_source_chip)
+
+	_source_label = Label.new()
+	_source_label.text = "FALLBACK"
+	_source_label.add_theme_font_size_override("font_size", 13)
+	_source_label.add_theme_color_override("font_color", DesignTokens.BRAND_AMBER)
+	_source_chip.add_child(_source_label)
 
 	var stats_row := HBoxContainer.new()
 	stats_row.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -299,6 +321,7 @@ func set_route(route: Dictionary) -> void:
 		_title_label.text = "Route catalog unavailable"
 		_difficulty_label.text = "OFFLINE"
 		_difficulty_style.bg_color = DesignTokens.SURFACE_CARD_FOCUS
+		_source_chip.visible = false
 		_distance_label.text = "—"
 		_elevation_label.text = "—"
 		_time_label.text = "—"
@@ -309,6 +332,7 @@ func set_route(route: Dictionary) -> void:
 
 	var route_id := str(route.get("id", "coastal_intro"))
 	var diff_str := str(route.get("difficulty", "Easy")).to_upper()
+	var is_real := str(route.get("data_source", "stub")) == "real"
 	var dist_m := float(route.get("distance_m", 0.0))
 	var dist_km := dist_m / 1000.0
 	var elev_m := int(round(float(route.get("elevation_gain_m", 0.0))))
@@ -322,6 +346,17 @@ func set_route(route: Dictionary) -> void:
 		"font_color",
 		DesignTokens.TEXT_ON_LIGHT if diff_str == "EASY" or diff_str == "MODERATE" else DesignTokens.TEXT_PRIMARY
 	)
+	_source_chip.visible = true
+	if is_real:
+		_source_label.text = "REAL"
+		_source_label.add_theme_color_override("font_color", DesignTokens.BRAND_MINT)
+		_source_style.bg_color = Color(0.18, 0.77, 0.71, 0.22)
+		_source_style.border_color = DesignTokens.BRAND_MINT
+	else:
+		_source_label.text = "FALLBACK"
+		_source_label.add_theme_color_override("font_color", DesignTokens.BRAND_AMBER)
+		_source_style.bg_color = Color(0.96, 0.62, 0.04, 0.20)
+		_source_style.border_color = DesignTokens.BRAND_AMBER
 	_distance_label.text = "%.1f km" % dist_km
 	_elevation_label.text = "%d m" % elev_m
 	_time_label.text = "~%d min" % est_min
