@@ -2,7 +2,7 @@
 
 Indoor cycling game built with Godot 4 and a shared Rust core. MVP is a zero-login, offline-first experience across Android phones, iPads, Android TV, and Apple TV.
 
-[![DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/steve-keep/sky-road)
+[![DeepWiki](https://img.shields.io/badge/DeepWiki-sky--road-blue)](https://deepwiki.com/steve-keep/sky-road)
 
 | Target Platforms | MVP Login Gates | Bundled Mallorca Routes | Frame Rate Goal |
 | --- | --- | --- | --- |
