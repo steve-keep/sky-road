@@ -376,18 +376,10 @@ mod tests {
         assert!(bundle.centerline_stats.ways_in_bbox >= 1);
         assert!(bundle.centerline_stats.resolved_nodes >= 2);
         assert!(bundle.road_spline_json.contains("\"distance_m\""));
-        assert!(bundle
-            .route_meta_json
-            .contains("\"schema_version\": 1"));
-        assert!(bundle
-            .route_meta_json
-            .contains("\"id\": \"coastal_intro\""));
-        assert!(bundle
-            .route_meta_json
-            .contains("\"data_source\": \"real\""));
-        assert!(bundle
-            .route_meta_json
-            .contains("\"elevation_profile\": ["));
+        assert!(bundle.route_meta_json.contains("\"schema_version\": 1"));
+        assert!(bundle.route_meta_json.contains("\"id\": \"coastal_intro\""));
+        assert!(bundle.route_meta_json.contains("\"data_source\": \"real\""));
+        assert!(bundle.route_meta_json.contains("\"elevation_profile\": ["));
         assert_eq!(
             &bundle.terrain_mask_png[0..8],
             &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
@@ -405,7 +397,10 @@ mod tests {
             solride_core::route_loader::find_route("coastal_intro").expect("core route exists");
         solride_core::route_loader::apply_route_meta_json(&mut core_route, &bundle.route_meta_json)
             .expect("core parses emitted route_meta.json");
-        assert_eq!(core_route.data_source, solride_core::route_loader::DATA_SOURCE_REAL);
+        assert_eq!(
+            core_route.data_source,
+            solride_core::route_loader::DATA_SOURCE_REAL
+        );
 
         let (json, bin, count) =
             build_sector_artifacts(&pbf, &tif, &cfg).expect("legacy wrapper ok");

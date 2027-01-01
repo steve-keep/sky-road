@@ -311,9 +311,8 @@ mod tests {
             .map(|i| 10.0 + (i as f64 * 0.4) + if i > 40 { -0.6 * (i - 40) as f64 } else { 0.0 })
             .collect();
         let spline = build_road_spline(&resampled, &raw_elev, 25.0).expect("valid spline");
-        let meta =
-            build_route_summary_meta("coastal_intro", &spline, DEFAULT_META_PROFILE_POINTS)
-                .expect("meta built");
+        let meta = build_route_summary_meta("coastal_intro", &spline, DEFAULT_META_PROFILE_POINTS)
+            .expect("meta built");
         assert_eq!(meta.id, "coastal_intro");
         assert_eq!(meta.waypoint_count, 60);
         assert!((meta.distance_m - 590.0).abs() < 1e-6);

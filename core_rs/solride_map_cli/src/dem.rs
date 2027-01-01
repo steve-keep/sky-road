@@ -1,6 +1,7 @@
 //! Pure-Rust GeoTIFF DEM reader (EPSG:4326) with strip/tile LZW & Deflate decoding.
 
 use flate2::read::ZlibDecoder;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::Read;
 
@@ -256,37 +257,36 @@ fn decode_lzw_tiff(data: &[u8]) -> Result<Vec<u8>, String> {
             continue;
         }
 
-        let entry = if code < table.len() {
-            table[code].clone()
-        } else if code == table.len() {
-            if let Some(ref p) = prev {
+        let entry = match code.cmp(&table.len()) {
+            Ordering::Less => table[code].clone(),
+            Ordering::Equal => {
+                let Some(p) = &prev else {
+                    return Err(format!("Invalid LZW KwKwK code {code} with empty prefix"));
+                };
                 let mut e = Vec::with_capacity(p.len() + 1);
                 e.extend_from_slice(p);
                 e.push(p[0]);
                 e
-            } else {
-                return Err(format!("Invalid LZW KwKwK code {code} with empty prefix"));
             }
-        } else {
-            return Err(format!(
-                "Invalid LZW code {code} (table len {})",
-                table.len()
-            ));
+            Ordering::Greater => {
+                return Err(format!(
+                    "Invalid LZW code {code} (table len {})",
+                    table.len()
+                ));
+            }
         };
 
         out.extend_from_slice(&entry);
-        if let Some(ref p) = prev {
-            if table.len() < MAX_TABLE {
-                let mut next_entry = Vec::with_capacity(p.len() + 1);
-                next_entry.extend_from_slice(p);
-                next_entry.push(entry[0]);
-                table.push(next_entry);
-                match table.len() {
-                    511 => code_size = 10,
-                    1023 => code_size = 11,
-                    2047 => code_size = 12,
-                    _ => {}
-                }
+        if let Some(p) = prev.as_ref().filter(|_| table.len() < MAX_TABLE) {
+            let mut next_entry = Vec::with_capacity(p.len() + 1);
+            next_entry.extend_from_slice(p);
+            next_entry.push(entry[0]);
+            table.push(next_entry);
+            match table.len() {
+                511 => code_size = 10,
+                1023 => code_size = 11,
+                2047 => code_size = 12,
+                _ => {}
             }
         }
         prev = Some(entry);
@@ -384,10 +384,8 @@ impl DemGrid {
 
         if let Some(geo_tag) = tags.get(&34735) {
             let keys = geo_tag.read_u32_vec(bytes, endian)?;
-            if let Some(epsg) = extract_epsg(&keys) {
-                if epsg != 4326 {
-                    return Err(format!("Expected EPSG:4326 GeoTIFF, found EPSG:{epsg}"));
-                }
+            if let Some(epsg) = extract_epsg(&keys).filter(|&epsg| epsg != 4326) {
+                return Err(format!("Expected EPSG:4326 GeoTIFF, found EPSG:{epsg}"));
             }
         }
 
@@ -547,10 +545,8 @@ impl DemGrid {
         if !v.is_finite() {
             return None;
         }
-        if let Some(nd) = self.nodata {
-            if (v - nd).abs() < 1e-3 {
-                return None;
-            }
+        if self.nodata.is_some_and(|nd| (v - nd).abs() < 1e-3) {
+            return None;
         }
         Some(v)
     }
@@ -847,7 +843,9 @@ mod tests {
             dem.elevations,
             vec![10.0, 20.0, 50.0, 30.0, 40.0, 60.0, 70.0, 80.0, 90.0]
         );
-        let br = dem.sample_bilinear(39.53, 2.72).expect("bottom-right sample");
+        let br = dem
+            .sample_bilinear(39.53, 2.72)
+            .expect("bottom-right sample");
         assert!((br - 90.0).abs() < 1e-4);
     }
 }

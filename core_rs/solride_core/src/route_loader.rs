@@ -254,13 +254,11 @@ pub fn find_route(id: &str) -> Option<RouteMeta> {
 /// replacing stub metrics and elevation profile while clamping/pruning out-of-range segments.
 pub fn apply_route_meta_json(route: &mut RouteMeta, json: &str) -> Result<(), String> {
     let parsed = parse_route_meta_json(json)?;
-    if let Some(meta_id) = parsed.id.as_deref() {
-        if !meta_id.is_empty() && meta_id != route.id {
-            return Err(format!(
-                "route_meta.json id '{meta_id}' does not match route '{}'",
-                route.id
-            ));
-        }
+    if let Some(meta_id) = parsed.id.as_deref().filter(|id| !id.is_empty() && *id != route.id) {
+        return Err(format!(
+            "route_meta.json id '{meta_id}' does not match route '{}'",
+            route.id
+        ));
     }
     if !parsed.distance_m.is_finite() || parsed.distance_m <= 0.0 {
         return Err("route_meta.json distance_m must be finite and > 0".to_string());
@@ -535,7 +533,9 @@ fn parse_route_meta_json(json: &str) -> Result<ParsedRouteMeta, String> {
                 "elevation_gain_m" => elevation_gain_m = Some(sc.parse_f32()?),
                 "avg_grade_pct" => avg_grade_pct = Some(sc.parse_f32()?),
                 "max_grade_pct" => max_grade_pct = Some(sc.parse_f32()?),
-                "elevation_profile" => elevation_profile = Some(parse_elevation_profile_array(&mut sc)?),
+                "elevation_profile" => {
+                    elevation_profile = Some(parse_elevation_profile_array(&mut sc)?)
+                }
                 _ => sc.skip_value()?,
             }
             match sc.peek() {
@@ -548,7 +548,8 @@ fn parse_route_meta_json(json: &str) -> Result<ParsedRouteMeta, String> {
     sc.expect_byte(b'}')?;
     Ok(ParsedRouteMeta {
         id,
-        distance_m: distance_m.ok_or_else(|| "Missing distance_m in route_meta.json".to_string())?,
+        distance_m: distance_m
+            .ok_or_else(|| "Missing distance_m in route_meta.json".to_string())?,
         elevation_gain_m: elevation_gain_m
             .ok_or_else(|| "Missing elevation_gain_m in route_meta.json".to_string())?,
         avg_grade_pct: avg_grade_pct
