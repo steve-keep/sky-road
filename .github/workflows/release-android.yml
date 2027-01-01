@@ -234,7 +234,12 @@ jobs:
               exit 1
             fi
           done
-          printf '%s\n' "$APK_ENTRIES" | grep -E "routes/(coastal_intro|coll_de_soller|cap_de_formentor|sa_calobra)/" | head -n 40
+          if ! printf '%s\n' "$APK_ENTRIES" | grep -q "assets/sky/mallorca_sunset_panorama\.png"; then
+            echo "::error::Exported APK missing assets/sky/mallorca_sunset_panorama.png (raw or imported remap)"
+            exit 1
+          fi
+          ls -lh godot_app/assets/sky/mallorca_sunset_panorama.png
+          printf '%s\n' "$APK_ENTRIES" | grep -E "assets/sky/mallorca_sunset_panorama|routes/(coastal_intro|coll_de_soller|cap_de_formentor|sa_calobra)/" | head -n 45
           "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs "dist/${APK_NAME}" | grep -E 'Signer #1 certificate SHA-256'
 
       - name: Upload APK workflow artifact

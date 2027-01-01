@@ -17,11 +17,8 @@ const BASE_FOV_DEG: float = 62.0
 const MAX_FOV_DEG: float = 69.0
 
 const ENV_PRESET_PATH: String = "res://lookdev/mediterranean_coast_env.tres"
-const SKY_SHADER_PATH: String = "res://shaders/main.gdshader"
-const CLOUD_TEX_01_PATH: String = "res://assets/textures/clouds/clouds_01.tres"
-const CLOUD_TEX_02_PATH: String = "res://assets/textures/clouds/clouds_02.tres"
-const NIGHT_NOISE_01_PATH: String = "res://assets/textures/clouds/clouds_07.tres"
-const NIGHT_NOISE_02_PATH: String = "res://assets/textures/clouds/clouds_03.tres"
+const SKY_PANORAMA_NAME: String = "mallorca_sunset_panorama.png"
+const SKY_PANORAMA_PATH: String = "res://assets/sky/mallorca_sunset_panorama.png"
 const TERRAIN_SHADER_PATH: String = "res://shaders/coastal_terrain.gdshader"
 const OCEAN_SHADER_PATH: String = "res://shaders/mediterranean_ocean.gdshader"
 const ROAD_SHADER_PATH: String = "res://shaders/stylized_road.gdshader"
@@ -52,7 +49,8 @@ var _mask_status: String = "missing"
 var _world_status: String = "missing"
 var _meta_status: String = "missing"
 
-var _sky_shader: Shader = null
+var _sky_panorama: Texture2D = null
+var _sky_panorama_source: String = "none"
 var _terrain_shader: Shader = null
 var _road_shader: Shader = null
 var _ocean_shader: Shader = null
@@ -207,7 +205,7 @@ func _run_staged_load() -> void:
 	_safe_log("INFO", "PERF", "shader_warmup_2f=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 
 	_set_loading_progress(100.0, "Ready to ride!")
-	RenderingServer.set_default_clear_color(Color("#2D3D6E"))
+	RenderingServer.set_default_clear_color(Color("#2A3B6E"))
 	_scene_ready = true
 	_fade_out_loading_screen()
 	_safe_log("INFO", "PERF", "total_ready=" + ("%.1f" % (float(Time.get_ticks_usec() - t_start) * 0.001)) + "ms")
@@ -217,9 +215,13 @@ func _run_staged_load() -> void:
 func _preload_shared_assets() -> void:
 	var active_plugin: String = str(ProjectSettings.get_meta("solride_active_plugin", "mallorca_base"))
 	_plugin_resolver = MallorcaPluginResolver.new(active_plugin)
-	_sky_shader = _plugin_resolver.resolve_shader("atmosphere", "main.gdshader", SKY_SHADER_PATH)
-	if _sky_shader == null and ResourceLoader.exists(SKY_SHADER_PATH):
-		_sky_shader = preload(SKY_SHADER_PATH)
+	# Pre-baked equirectangular sunset panorama avoids compiling main.gdshader & cloud noise taps on PowerVR.
+	var plugin_pano_path: String = _plugin_resolver.resolve_path("atmosphere", SKY_PANORAMA_NAME)
+	_sky_panorama = _plugin_resolver.resolve_texture("atmosphere", SKY_PANORAMA_NAME, SKY_PANORAMA_PATH)
+	if _sky_panorama != null:
+		_sky_panorama_source = plugin_pano_path if not plugin_pano_path.is_empty() else SKY_PANORAMA_PATH
+	else:
+		_sky_panorama_source = "procedural_fallback"
 	_terrain_shader = _plugin_resolver.resolve_shader("terrain", "coastal_terrain.gdshader", TERRAIN_SHADER_PATH)
 	if _terrain_shader == null:
 		_terrain_shader = preload(TERRAIN_SHADER_PATH)
@@ -667,32 +669,17 @@ func _parse_srht_binary(path: String) -> Dictionary:
 	return {"width": width, "height": height, "cell_size": cell_size, "origin_x": origin_x, "origin_z": origin_z, "heights": heights}
 
 
-func _load_optional_sky_texture(plugin_asset_name: String, fallback_path: String) -> Texture2D:
-	if _plugin_resolver != null:
-		var plugin_path: String = _plugin_resolver.resolve_path("atmosphere", plugin_asset_name)
-		if not plugin_path.is_empty():
-			var plugin_res: Resource = ResourceLoader.load(plugin_path)
-			if plugin_res is Texture2D:
-				return plugin_res as Texture2D
-	if ResourceLoader.exists(fallback_path):
-		var fb_res: Resource = ResourceLoader.load(fallback_path)
-		if fb_res is Texture2D:
-			return fb_res as Texture2D
-	_safe_log("WARN", "LOOKDEV", "Optional sky texture missing or invalid: " + fallback_path)
-	return null
-
-
 func _setup_environment() -> void:
 	var base_env: Environment = preload(ENV_PRESET_PATH)
 	var env: Environment = base_env.duplicate(false) as Environment
 	if env == null:
 		env = base_env
 
-	# Golden-hour key light pitched low for warm diagonal shadows across asphalt & coastal villas.
+	# Golden-hour key light aligned with the pre-baked sunset panorama sun direction (basis.z = (0.877, 0.216, 0.428)).
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-12.5, 64.0, 0.0)
-	sun.light_color = Color("#FFBC82")
-	sun.light_energy = 1.15
+	sun.light_color = Color("#FFBE84")
+	sun.light_energy = 1.18
 	sun.light_indirect_energy = 0.58
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.03
@@ -703,60 +690,42 @@ func _setup_environment() -> void:
 	sun.directional_shadow_fade_start = 0.80
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
-	var sun_to_sky: Vector3 = sun.transform.basis.z.normalized()
+
+	# Keep distance fog color, density, and scatter locked to the panorama horizon (#EB9D68) with zero sky washout.
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color("#EB9D68")
+	env.fog_light_energy = 0.90
+	env.fog_sun_scatter = 0.34
+	env.fog_density = 0.92
+	env.fog_sky_affect = 0.0
+	env.fog_depth_begin = 85.0
+	env.fog_depth_end = 860.0
+	env.fog_depth_curve = 1.15
 
 	var sky_status: String = "procedural_fallback"
-	var clouds_loaded: int = 0
-	var night_loaded: int = 0
-	if _sky_shader != null:
-		var sky_mat := ShaderMaterial.new()
-		sky_mat.shader = _sky_shader
-		sky_mat.set_shader_parameter("sky_day", Color("#3F65A9"))
-		sky_mat.set_shader_parameter("horizon_day", Color("#E4B08A"))
-		sky_mat.set_shader_parameter("sky_sunset", Color("#2D3D6E"))
-		sky_mat.set_shader_parameter("horizon_sunset", Color("#F3965E"))
-		sky_mat.set_shader_parameter("ground_bottom_color", Color("#152B4C"))
-		sky_mat.set_shader_parameter("sky_energy", 0.88)
-		sky_mat.set_shader_parameter("day_night_mix", sun_to_sky.y)
-		sky_mat.set_shader_parameter("use_directional_light", true)
-		sky_mat.set_shader_parameter("sun_direction_override", sun_to_sky)
-		sky_mat.set_shader_parameter("horizon_exponent", 2.2)
-		sky_mat.set_shader_parameter("sunset_amount_exponent", 1.35)
-		sky_mat.set_shader_parameter("cloud_color", Color("#FFE3CE"))
-		sky_mat.set_shader_parameter("cloud_shadow_color", Color("#504B73"))
-		sky_mat.set_shader_parameter("cloud_sun_tint", Color("#FFC488"))
-		sky_mat.set_shader_parameter("cloud_tiling", Vector2(0.85, 0.85))
-		sky_mat.set_shader_parameter("wind_speed", Vector2(0.18, 0.06))
-		sky_mat.set_shader_parameter("cloud_depth", 1.4)
-		sky_mat.set_shader_parameter("cloud_shape_exponent", 1.25)
-		sky_mat.set_shader_parameter("sun_scale", 0.044)
-		sky_mat.set_shader_parameter("sun_strength", 5.4)
-		sky_mat.set_shader_parameter("sun_color", Color("#FFD29B"))
-
-		var c1: Texture2D = _load_optional_sky_texture("clouds_01.tres", CLOUD_TEX_01_PATH)
-		if c1 != null:
-			sky_mat.set_shader_parameter("cloud_tex_01", c1)
-			clouds_loaded += 1
-		var c2: Texture2D = _load_optional_sky_texture("clouds_02.tres", CLOUD_TEX_02_PATH)
-		if c2 != null:
-			sky_mat.set_shader_parameter("cloud_tex_02", c2)
-			clouds_loaded += 1
-		var n1: Texture2D = _load_optional_sky_texture("clouds_07.tres", NIGHT_NOISE_01_PATH)
-		if n1 != null:
-			sky_mat.set_shader_parameter("night_noise_01", n1)
-			night_loaded += 1
-		var n2: Texture2D = _load_optional_sky_texture("clouds_03.tres", NIGHT_NOISE_02_PATH)
-		if n2 != null:
-			sky_mat.set_shader_parameter("night_noise_02", n2)
-			night_loaded += 1
-
-		sky_mat.set_shader_parameter("cloud_density", 0.48 if clouds_loaded > 0 else 0.0)
+	if _sky_panorama != null:
+		var pano_mat := PanoramaSkyMaterial.new()
+		pano_mat.panorama = _sky_panorama
+		pano_mat.energy_multiplier = 0.92
+		pano_mat.filter = true
 
 		var custom_sky := Sky.new()
-		custom_sky.sky_material = sky_mat
+		custom_sky.sky_material = pano_mat
 		custom_sky.radiance_size = Sky.RADIANCE_SIZE_128
 		env.sky = custom_sky
-		sky_status = "shader"
+		sky_status = "panorama"
+	elif env.sky == null:
+		var fallback_mat := ProceduralSkyMaterial.new()
+		fallback_mat.sky_top_color = Color("#2A3B6E")
+		fallback_mat.sky_horizon_color = Color("#EB9D68")
+		fallback_mat.ground_bottom_color = Color("#152B4C")
+		fallback_mat.ground_horizon_color = Color("#EB9D68")
+		fallback_mat.sky_energy_multiplier = 0.90
+		var fallback_sky := Sky.new()
+		fallback_sky.sky_material = fallback_mat
+		fallback_sky.radiance_size = Sky.RADIANCE_SIZE_128
+		env.sky = fallback_sky
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -766,8 +735,7 @@ func _setup_environment() -> void:
 		"INFO",
 		"LOOKDEV",
 		"Env: sky=" + sky_status
-		+ " clouds=" + str(clouds_loaded) + "/2"
-		+ " night=" + str(night_loaded) + "/2"
+		+ " pano_src=" + _sky_panorama_source
 		+ " tonemap=" + str(env.tonemap_mode)
 		+ " exp=" + ("%.2f" % env.tonemap_exposure)
 		+ " glow=" + str(env.glow_enabled)
@@ -776,6 +744,8 @@ func _setup_environment() -> void:
 		+ " fog_mode=" + str(env.fog_mode)
 		+ " fog_begin=" + ("%.0f" % env.fog_depth_begin)
 		+ " fog_end=" + ("%.0f" % env.fog_depth_end)
+		+ " fog_dens=" + ("%.2f" % env.fog_density)
+		+ " fog_sky=" + ("%.2f" % env.fog_sky_affect)
 		+ " vol_fog=" + str(env.volumetric_fog_enabled)
 		+ " sun_e=" + ("%.2f" % sun.light_energy)
 		+ " sun_pitch=" + ("%.1f" % sun.rotation_degrees.x)

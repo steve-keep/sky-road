@@ -53,6 +53,19 @@ func resolve_shader(slot: String, asset_name: String, fallback_path: String = ""
 	return null
 
 
+func resolve_texture(slot: String, asset_name: String, fallback_path: String = "") -> Texture2D:
+	var resolved: String = resolve_path(slot, asset_name)
+	if not resolved.is_empty():
+		var res: Resource = ResourceLoader.load(resolved)
+		if res is Texture2D:
+			return res as Texture2D
+	if not fallback_path.is_empty() and ResourceLoader.exists(fallback_path):
+		var fb: Resource = ResourceLoader.load(fallback_path)
+		if fb is Texture2D:
+			return fb as Texture2D
+	return null
+
+
 func resolve_material(slot: String, asset_name: String) -> Material:
 	var resolved: String = resolve_path(slot, asset_name)
 	if not resolved.is_empty():
