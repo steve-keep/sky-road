@@ -23,15 +23,23 @@ func build(
 	total_length_m: float,
 	sample_fn: Callable,
 	terrain_fn: Callable,
-	osm_barriers: Array = []
+	osm_barriers: Array = [],
+	tunnel_spans: Array[Vector2] = []
 ) -> Dictionary:
 	var stats: Dictionary = {"retaining_segs": 0, "guardrail_segs": 0, "open_segs": 0}
 	if waypoints.size() < 2:
 		return stats
 	var barrier_segs: PackedVector2Array = _extract_wall_barrier_segments(osm_barriers)
-	stats = _build_walls_and_guardrails(waypoints, terrain_fn, barrier_segs)
-	_build_chevron_bollards(total_length_m, sample_fn)
+	stats = _build_walls_and_guardrails(waypoints, terrain_fn, barrier_segs, tunnel_spans)
+	_build_chevron_bollards(total_length_m, sample_fn, tunnel_spans)
 	return stats
+
+
+func _in_tunnel(dist_m: float, tunnel_spans: Array[Vector2], pad_m: float = 1.5) -> bool:
+	for span in tunnel_spans:
+		if dist_m >= span.x - pad_m and dist_m <= span.y + pad_m:
+			return true
+	return false
 
 
 func _extract_wall_barrier_segments(osm_barriers: Array) -> PackedVector2Array:
@@ -82,7 +90,8 @@ func _has_nearby_barrier(px: float, pz: float, barrier_segs: PackedVector2Array,
 func _build_walls_and_guardrails(
 	waypoints: Array[Dictionary],
 	terrain_fn: Callable,
-	barrier_segs: PackedVector2Array
+	barrier_segs: PackedVector2Array,
+	tunnel_spans: Array[Vector2]
 ) -> Dictionary:
 	var stone_st := SurfaceTool.new()
 	stone_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -121,6 +130,9 @@ func _build_walls_and_guardrails(
 		var mid: Vector3 = (a + b) * 0.5
 		var rail_basis := Basis(right, Vector3.UP, -fwd)
 		var seg_mid_dist: float = dist_accum + seg_len * 0.5
+		if _in_tunnel(seg_mid_dist, tunnel_spans):
+			dist_accum += seg_len
+			continue
 
 		# Sample cross-road terrain at ±6 m and ±12 m to detect genuine cut/fill slopes and drop-offs.
 		var l6: float = float(terrain_fn.call(mid.x - right.x * 6.0, mid.z - right.z * 6.0, seg_mid_dist))
@@ -347,7 +359,11 @@ func _emit_coursed_wall_segment(
 	_emit_quad_oriented(cap_st, ca1, cb1, ca1 + cap_h, cb1 + cap_h, out_dir, c_cap.darkened(0.22))
 
 
-func _build_chevron_bollards(total_length_m: float, sample_fn: Callable) -> void:
+func _build_chevron_bollards(
+	total_length_m: float,
+	sample_fn: Callable,
+	tunnel_spans: Array[Vector2]
+) -> void:
 	if total_length_m < 20.0:
 		return
 	var pillar_xf: Array[Transform3D] = []
@@ -356,6 +372,9 @@ func _build_chevron_bollards(total_length_m: float, sample_fn: Callable) -> void
 
 	var d: float = 16.0
 	while d < total_length_m - 6.0:
+		if _in_tunnel(d, tunnel_spans):
+			d += BOLLARD_STRAIGHT_INTERVAL * 0.5
+			continue
 		var s: Dictionary = sample_fn.call(d)
 		var pos := Vector3(float(s.get("x", 0.0)), float(s.get("y", 0.0)), float(s.get("z", 0.0)))
 		var fwd := Vector3(float(s.get("forward_x", 0.0)), 0.0, float(s.get("forward_z", -1.0)))

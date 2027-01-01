@@ -44,6 +44,7 @@ var _terrain_mask_img: Image = null
 var _terrain_mask_tex: ImageTexture = null
 var _terrain_bounds: Dictionary = {}
 var _sector_world: Dictionary = {}
+var _tunnel_spans: Array[Vector2] = []
 var _plugin_resolver: MallorcaPluginResolver = null
 var _spline_status: String = "fallback"
 var _srht_status: String = "fallback"
@@ -130,14 +131,15 @@ func _run_staged_load() -> void:
 	_safe_log("INFO", "PERF", "terrain_mesh=" + ("%.1f" % (float(Time.get_ticks_usec() - t0) * 0.001)) + "ms")
 	await get_tree().process_frame
 
-	_set_loading_progress(66.0, "Laying asphalt & dry-stone walls...")
+	_set_loading_progress(66.0, "Laying asphalt, tunnels & dry-stone walls...")
 	t0 = Time.get_ticks_usec()
 	_build_road_ribbon()
 	var t_road_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
 	t0 = Time.get_ticks_usec()
+	_build_tunnels()
 	_build_road_edge_kit()
 	var t_edge_ms: float = float(Time.get_ticks_usec() - t0) * 0.001
-	_safe_log("INFO", "PERF", "road_ribbon=" + ("%.1f" % t_road_ms) + "ms road_edge_kit=" + ("%.1f" % t_edge_ms) + "ms")
+	_safe_log("INFO", "PERF", "road_ribbon=" + ("%.1f" % t_road_ms) + "ms tunnels_and_edge_kit=" + ("%.1f" % t_edge_ms) + "ms")
 	await get_tree().process_frame
 
 	_set_loading_progress(82.0, "Planting olive groves & landmarks...")
@@ -174,6 +176,7 @@ func _run_staged_load() -> void:
 		+ " bld=" + str(bld_count)
 		+ " bld_culled=" + str(bld_culled)
 		+ " bar=" + str(bar_count)
+		+ " tunnels=" + str(_tunnel_spans.size())
 		+ " waypoints=" + str(_waypoints.size())
 		+ " len_m=" + ("%.1f" % _total_length_m)
 	)
@@ -1224,6 +1227,26 @@ func _emit_colored_quad_oriented(
 		st.add_vertex(verts[idx])
 
 
+func _build_tunnels() -> void:
+	_tunnel_spans.clear()
+	var tunnels_var: Variant = _sector_world.get("tunnels", [])
+	var raw_tunnels: Array = tunnels_var as Array if tunnels_var is Array else []
+	if raw_tunnels.is_empty():
+		return
+	var builder := TunnelBuilder.new()
+	builder.name = "TunnelVaultsRoot"
+	add_child(builder)
+	_tunnel_spans = builder.build(raw_tunnels, _total_length_m, Callable(self, "_sample_pose"))
+	_safe_log("INFO", "RIDE", "Tunnels built: count=" + str(_tunnel_spans.size()))
+
+
+func _is_in_tunnel(dist_m: float) -> bool:
+	for span in _tunnel_spans:
+		if dist_m >= span.x and dist_m <= span.y:
+			return true
+	return false
+
+
 func _build_road_edge_kit() -> void:
 	var kit := RoadEdgeKit.new()
 	kit.name = "RoadEdgeKit"
@@ -1235,7 +1258,8 @@ func _build_road_edge_kit() -> void:
 		_total_length_m,
 		Callable(self, "_sample_pose"),
 		Callable(self, "_sample_terrain_height_near"),
-		osm_barriers
+		osm_barriers,
+		_tunnel_spans
 	)
 	_safe_log(
 		"INFO",
@@ -1384,10 +1408,15 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	var desired_pitch: float = clampf(grade * 0.08, -0.8, 1.0)
 	_cam_pitch_smooth = lerpf(_cam_pitch_smooth, desired_pitch, alpha)
 
-	var desired_pos: Vector3 = pos - flat_dir * 7.8 + right * _cam_lat_smooth + Vector3(0.0, 3.1 + _cam_pitch_smooth, 0.0)
-	var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.5
-	if desired_pos.y < min_ground:
-		desired_pos.y = min_ground
+	var in_tunnel: bool = _is_in_tunnel(_distance_m)
+	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -1.55, 1.55) if in_tunnel else _cam_lat_smooth
+	var desired_pos: Vector3 = pos - flat_dir * 7.8 + right * cam_lat_clamped + Vector3(0.0, 3.1 + _cam_pitch_smooth, 0.0)
+	if in_tunnel:
+		desired_pos.y = clampf(desired_pos.y, pos.y + 1.5, pos.y + 4.25)
+	else:
+		var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.5
+		if desired_pos.y < min_ground:
+			desired_pos.y = min_ground
 	var desired_look: Vector3 = pos + flat_dir * 9.0 + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
 
 	if snap or not _cam_initialized:

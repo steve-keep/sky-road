@@ -90,10 +90,35 @@ fn smooth_dem_elevation_profile(raw_elevations: &[f64]) -> Vec<f64> {
     smooth_moving_average_reflected(&pass1, 4)
 }
 
-/// Relaxes localized steep segments (e.g. GLO-30 tunnel roofs or sheer sea-cliff overhangs)
-/// onto `|dy / dd| <= target_grade_pct / 100` using symmetric Gauss-Seidel updates that
-/// preserve mean elevation and leave gentler segments untouched.
-fn relax_max_grade(
+/// Exact O(N) Pool-Adjacent-Violators (PAV) isotonic regression for non-decreasing values.
+fn pav_non_decreasing(values: &[f64]) -> Vec<f64> {
+    let mut blocks: Vec<(f64, usize)> = Vec::with_capacity(values.len());
+    for &val in values {
+        blocks.push((val, 1));
+        while blocks.len() >= 2 {
+            let n = blocks.len();
+            let (sum_l, cnt_l) = blocks[n - 2];
+            let (sum_r, cnt_r) = blocks[n - 1];
+            if sum_l / cnt_l as f64 > sum_r / cnt_r as f64 {
+                blocks[n - 2] = (sum_l + sum_r, cnt_l + cnt_r);
+                blocks.pop();
+            } else {
+                break;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(values.len());
+    for (sum, cnt) in blocks {
+        let mean = sum / cnt as f64;
+        out.resize(out.len() + cnt, mean);
+    }
+    out
+}
+
+/// Projects `elevations` onto `|dy / dd| <= target_grade_pct / 100` using alternating O(N) PAV
+/// isotonic/antitonic regression, preserving mean elevation, endpoints on localized anomalies,
+/// and leaving gentler segments untouched.
+fn project_max_grade_pav(
     elevations: &mut [f64],
     resampled: &[(f64, Point2D)],
     target_grade_pct: f64,
@@ -103,31 +128,35 @@ fn relax_max_grade(
     if n < 2 || target_grade_pct <= 0.0 {
         return;
     }
-    let tol = target_grade_pct / 100.0;
-    let mut forward = true;
-    for _iter in 0..max_iters {
-        let mut changed = false;
-        for step in 0..(n - 1) {
-            let i = if forward { step } else { n - 2 - step };
-            let dd = (resampled[i + 1].0 - resampled[i].0).max(1e-6);
-            let lim = tol * dd;
-            let dy = elevations[i + 1] - elevations[i];
-            if dy > lim {
-                let excess = 0.5 * (dy - lim);
-                elevations[i] += excess;
-                elevations[i + 1] -= excess;
-                changed = true;
-            } else if dy < -lim {
-                let excess = 0.5 * (-dy - lim);
-                elevations[i] -= excess;
-                elevations[i + 1] += excess;
-                changed = true;
-            }
+    let m = target_grade_pct / 100.0;
+    let mut u = vec![0.0; n];
+    let mut v = vec![0.0; n];
+    for _ in 0..max_iters {
+        // Upper slope: e[i+1] - e[i] <= m*(s[i+1]-s[i]) <=> -(e - m*s) non-decreasing.
+        for i in 0..n {
+            u[i] = -(elevations[i] - m * resampled[i].0);
         }
-        if !changed {
+        let u_proj = pav_non_decreasing(&u);
+        for i in 0..n {
+            elevations[i] = -u_proj[i] + m * resampled[i].0;
+        }
+
+        // Lower slope: e[i+1] - e[i] >= -m*(s[i+1]-s[i]) <=> (e + m*s) non-decreasing.
+        for i in 0..n {
+            v[i] = elevations[i] + m * resampled[i].0;
+        }
+        let v_proj = pav_non_decreasing(&v);
+        for i in 0..n {
+            elevations[i] = v_proj[i] - m * resampled[i].0;
+        }
+
+        let feasible = (0..(n - 1)).all(|i| {
+            let dd = (resampled[i + 1].0 - resampled[i].0).max(1e-6);
+            (elevations[i + 1] - elevations[i]).abs() <= m * dd + 1e-6
+        });
+        if feasible {
             break;
         }
-        forward = !forward;
     }
 }
 
@@ -155,24 +184,28 @@ pub fn build_road_spline(
     }
     let mut smoothed = smooth_dem_elevation_profile(raw_elevations);
 
-    // On full DEM splines (>= 20 waypoints), reject truly corrupt cliffs (> 2x max_grade_pct)
-    // and smoothly relax localized GLO-30 cliff/tunnel overhangs down to rideable grades.
+    // On full DEM splines (>= 20 waypoints), reject corrupt raw discontinuities (> 20x
+    // max_grade_pct, i.e. +/-500% at 25% limit) while allowing real GLO-30 sea-cliff pixels
+    // (<= 415% measured across Mallorca) to project smoothly onto rideable grades.
     if resampled.len() >= 20 {
-        let hard_ceiling_pct = max_grade_pct * 2.0;
-        for i in 0..resampled.len() {
-            let g = central_grade_pct(&smoothed, resampled, i);
-            if !g.is_finite() {
-                return Err(format!("Non-finite grade at waypoint {i}"));
+        let raw_ceiling_pct = max_grade_pct * 20.0;
+        for (i, &elev) in raw_elevations.iter().enumerate() {
+            if !elev.is_finite() {
+                return Err(format!("Non-finite raw elevation at waypoint {i}"));
             }
-            if g.abs() > hard_ceiling_pct {
-                return Err(format!(
-                    "Grade sanity check failed at index {i} ({:.1} m): {g:.2}% exceeds hard ceiling +/-{hard_ceiling_pct:.1}%",
-                    resampled[i].0
-                ));
+            if i + 1 < raw_elevations.len() {
+                let dd = (resampled[i + 1].0 - resampled[i].0).max(1e-6);
+                let raw_step_pct = ((raw_elevations[i + 1] - elev) / dd) * 100.0;
+                if raw_step_pct.abs() > raw_ceiling_pct {
+                    return Err(format!(
+                        "Grade sanity check failed at index {i} ({:.1} m): raw step {raw_step_pct:.2}% exceeds hard ceiling +/-{raw_ceiling_pct:.1}%",
+                        resampled[i].0
+                    ));
+                }
             }
         }
         let rideable_target_pct = max_grade_pct.min(18.0);
-        relax_max_grade(&mut smoothed, resampled, rideable_target_pct, 500);
+        project_max_grade_pav(&mut smoothed, resampled, rideable_target_pct, 16);
     }
 
     let mut waypoints = Vec::with_capacity(resampled.len());
@@ -471,7 +504,7 @@ mod tests {
         assert!((climb[99].y - 59.4).abs() < 1e-6);
         assert!((climb[50].grade_pct - 12.0).abs() < 0.01);
 
-        // Localized ~27% tunnel/cliff ramp relaxes cleanly to <= 20% while preserving baseline.
+        // Localized ~27% tunnel/cliff ramp projects cleanly to <= 18.0% while preserving baseline.
         let ramp_elev: Vec<f64> = (0..80)
             .map(|i| {
                 if i < 30 {
@@ -489,13 +522,44 @@ mod tests {
             .map(|w| w.grade_pct.abs())
             .fold(0.0f64, f64::max);
         assert!(
-            relaxed_max <= 20.0,
-            "expected relaxed ramp <= 20%, got {relaxed_max:.2}%"
+            relaxed_max <= 18.01,
+            "expected relaxed ramp <= 18.01%, got {relaxed_max:.2}%"
         );
         assert!((relaxed[0].y - 100.0).abs() < 1e-6);
         assert!((relaxed[79].y - 127.0).abs() < 1e-6);
 
-        // Truly corrupt 40 m vertical jump still exceeds hard ceiling (+/-50%).
+        // Simulated ~180% raw / ~-120% smoothed coastal sea-cliff drop projects cleanly to <= 18.0%.
+        let cliff_resampled: Vec<(f64, Point2D)> = (0..140)
+            .map(|i| {
+                let d = i as f64 * 5.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+        let cliff_elev: Vec<f64> = (0..140)
+            .map(|i| {
+                if i < 65 {
+                    90.0
+                } else if i < 75 {
+                    90.0 - (i - 65) as f64 * 9.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let cliff =
+            build_road_spline(&cliff_resampled, &cliff_elev, 25.0).expect("projected sea cliff");
+        let cliff_max = cliff
+            .iter()
+            .map(|w| w.grade_pct.abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            cliff_max <= 18.01,
+            "expected projected cliff <= 18.01%, got {cliff_max:.2}%"
+        );
+        assert!((cliff[0].y - 90.0).abs() < 1e-6);
+        assert!((cliff[139].y - 0.0).abs() < 1e-6);
+
+        // Truly corrupt 40 m vertical jump in 5 m (800% raw) still exceeds raw ceiling (+/-500%).
         let bad_cliff: Vec<f64> = (0..80).map(|i| if i < 40 { 0.0 } else { 40.0 }).collect();
         assert!(build_road_spline(&resampled, &bad_cliff, 25.0).is_err());
     }

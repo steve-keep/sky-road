@@ -5,7 +5,7 @@ use crate::dem::DemGrid;
 use crate::projection::{stitch_way_segments, BBox, GeoPoint, LocalProjection, Point2D};
 use crate::smoothing::SplineWaypoint;
 use flate2::read::ZlibDecoder;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Read;
 
@@ -45,6 +45,18 @@ fn is_supported_barrier(value: &str) -> bool {
     matches!(value, "retaining_wall" | "wall")
 }
 
+fn is_tunnel_value(value: &str) -> bool {
+    matches!(value, "yes" | "culvert" | "avalanche_protector" | "building_passage")
+}
+
+fn edge_key(a: u64, b: u64) -> (u64, u64) {
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
 /// Projected `building=*` footprint extruded in `godot_app`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldBuilding {
@@ -75,6 +87,13 @@ pub struct WorldBarrier {
     pub points: Vec<Point2D>,
 }
 
+/// Spline arc-length interval (`start_m..end_m`) marking an OSM `tunnel=*` section.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorldTunnel {
+    pub start_m: f64,
+    pub end_m: f64,
+}
+
 /// Complete deterministic semantic feature bundle emitted as `sector_world.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectorWorld {
@@ -83,6 +102,7 @@ pub struct SectorWorld {
     pub landmarks: Vec<WorldLandmark>,
     pub zones: Vec<WorldZone>,
     pub barriers: Vec<WorldBarrier>,
+    pub tunnels: Vec<WorldTunnel>,
 }
 
 struct ProtoReader<'a> {
@@ -354,6 +374,7 @@ enum RawWayFeature {
 struct ParsedPbf {
     nodes: HashMap<u64, GeoPoint>,
     highway_ways: Vec<Vec<u64>>,
+    tunnel_edges: HashSet<(u64, u64)>,
     node_landmarks: Vec<RawNodeLandmark>,
     way_features: Vec<RawWayFeature>,
 }
@@ -497,6 +518,7 @@ fn decode_way(
     fallback_id: u64,
     collect_world: bool,
     highway_out: &mut Vec<Vec<u64>>,
+    tunnel_edges_out: &mut HashSet<(u64, u64)>,
     features_out: &mut Vec<RawWayFeature>,
 ) -> Result<(), String> {
     let mut reader = ProtoReader::new(data);
@@ -521,6 +543,7 @@ fn decode_way(
     }
 
     let mut is_highway = false;
+    let mut is_tunnel = false;
     let mut is_building = false;
     let mut zone_kind: Option<String> = None;
     let mut barrier_kind: Option<String> = None;
@@ -530,6 +553,8 @@ fn decode_way(
         if let (Some(k), Some(v)) = (strings.get(k_idx as usize), strings.get(v_idx as usize)) {
             if k == "highway" && is_cyclable_highway(v) {
                 is_highway = true;
+            } else if k == "tunnel" && is_tunnel_value(v) {
+                is_tunnel = true;
             }
             if collect_world {
                 if k == "building" {
@@ -579,6 +604,11 @@ fn decode_way(
     }
 
     if is_highway {
+        if is_tunnel {
+            for pair in refs.windows(2) {
+                tunnel_edges_out.insert(edge_key(pair[0], pair[1]));
+            }
+        }
         highway_out.push(refs.clone());
     }
     if collect_world {
@@ -673,6 +703,7 @@ fn decode_primitive_block(
                         *way_seq,
                         collect_world,
                         &mut parsed.highway_ways,
+                        &mut parsed.tunnel_edges,
                         &mut parsed.way_features,
                     )?;
                 }
@@ -689,6 +720,7 @@ fn parse_pbf(pbf_bytes: &[u8], bbox: BBox, collect_world: bool) -> Result<Parsed
     let mut parsed = ParsedPbf {
         nodes: HashMap::new(),
         highway_ways: Vec::new(),
+        tunnel_edges: HashSet::new(),
         node_landmarks: Vec::new(),
         way_features: Vec::new(),
     };
@@ -736,11 +768,11 @@ pub struct CenterlineStats {
 }
 
 /// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`,
-/// returning both ordered coordinates and stitching diagnostics.
-pub fn extract_sector_highway_centerline_with_stats(
+/// returning ordered coordinates, per-segment tunnel flags (`points.len() - 1`), and diagnostics.
+pub fn extract_sector_highway_centerline_with_tunnels(
     pbf_bytes: &[u8],
     bbox: BBox,
-) -> Result<(Vec<GeoPoint>, CenterlineStats), String> {
+) -> Result<(Vec<GeoPoint>, Vec<bool>, CenterlineStats), String> {
     let parsed = parse_pbf(pbf_bytes, bbox, false)?;
     let sector_ways: Vec<Vec<u64>> = parsed
         .highway_ways
@@ -773,18 +805,24 @@ pub fn extract_sector_highway_centerline_with_stats(
 
     let stitched_ids = stitch_way_segments(&sector_ways);
     let stitched_nodes = stitched_ids.len();
-    let points: Vec<GeoPoint> = stitched_ids
+    let resolved: Vec<(u64, GeoPoint)> = stitched_ids
         .into_iter()
-        .filter_map(|id| parsed.nodes.get(&id).copied())
+        .filter_map(|id| parsed.nodes.get(&id).copied().map(|geo| (id, geo)))
         .collect();
-    let resolved_nodes = points.len();
+    let resolved_nodes = resolved.len();
     if resolved_nodes < 2 {
         return Err(format!(
             "Stitched centerline contained fewer than 2 resolved nodes (ways_in_bbox={ways_in_bbox}, stitched_nodes={stitched_nodes}, resolved_nodes={resolved_nodes})"
         ));
     }
+    let tunnel_edge_flags: Vec<bool> = resolved
+        .windows(2)
+        .map(|pair| parsed.tunnel_edges.contains(&edge_key(pair[0].0, pair[1].0)))
+        .collect();
+    let points: Vec<GeoPoint> = resolved.into_iter().map(|(_, geo)| geo).collect();
     Ok((
         points,
+        tunnel_edge_flags,
         CenterlineStats {
             ways_in_bbox,
             stitched_nodes,
@@ -793,12 +831,22 @@ pub fn extract_sector_highway_centerline_with_stats(
     ))
 }
 
+/// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`,
+/// returning both ordered coordinates and stitching diagnostics.
+pub fn extract_sector_highway_centerline_with_stats(
+    pbf_bytes: &[u8],
+    bbox: BBox,
+) -> Result<(Vec<GeoPoint>, CenterlineStats), String> {
+    let (points, _, stats) = extract_sector_highway_centerline_with_tunnels(pbf_bytes, bbox)?;
+    Ok((points, stats))
+}
+
 /// Extracts and stitches the longest continuous cyclable `highway` centerline inside `bbox`.
 pub fn extract_sector_highway_centerline(
     pbf_bytes: &[u8],
     bbox: BBox,
 ) -> Result<Vec<GeoPoint>, String> {
-    let (points, _) = extract_sector_highway_centerline_with_stats(pbf_bytes, bbox)?;
+    let (points, _, _) = extract_sector_highway_centerline_with_tunnels(pbf_bytes, bbox)?;
     Ok(points)
 }
 
@@ -956,6 +1004,7 @@ pub fn extract_sector_world(
         landmarks: landmarks.into_iter().map(|(_, l)| l).collect(),
         zones: zones.into_iter().map(|(_, z)| z).collect(),
         barriers: barriers.into_iter().map(|(_, b)| b).collect(),
+        tunnels: Vec::new(),
     })
 }
 
@@ -1034,6 +1083,17 @@ impl SectorWorld {
             let _ = write!(out, "{{\"kind\":\"{}\",\"points\":", escape_json(&bar.kind));
             push_point2d_array(&mut out, &bar.points);
             out.push('}');
+        }
+        out.push_str("],\"tunnels\":[");
+        for (i, tun) in self.tunnels.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"start_m\":{:.2},\"end_m\":{:.2}}}",
+                tun.start_m, tun.end_m
+            );
         }
         out.push_str("]}\n");
         out
@@ -1376,5 +1436,86 @@ mod tests {
         assert!(json_a.contains("\"sector_id\":\"coastal_intro\""));
         assert!(json_a.contains("\"windmill\""));
         assert!(json_a.contains("\"retaining_wall\""));
+        assert!(json_a.contains("\"tunnels\":[]"));
+    }
+
+    #[test]
+    fn marks_tunnel_edges_without_polluting_surface_ways() {
+        let strings = ["", "highway", "secondary", "tunnel", "yes"];
+        let mut st = Vec::new();
+        for s in strings {
+            write_bytes_field(&mut st, 1, s.as_bytes());
+        }
+        let mut ids = Vec::new();
+        let mut lats = Vec::new();
+        let mut lons = Vec::new();
+        let mut prev = (0i64, 0i64, 0i64);
+        for (id, lat, lon) in [
+            (1i64, 395_100_000i64, 27_300_000i64),
+            (2, 395_105_000, 27_320_000),
+            (3, 395_110_000, 27_340_000),
+            (4, 395_115_000, 27_360_000),
+        ] {
+            write_sint64(&mut ids, id - prev.0);
+            write_sint64(&mut lats, lat - prev.1);
+            write_sint64(&mut lons, lon - prev.2);
+            prev = (id, lat, lon);
+        }
+        let mut dense = Vec::new();
+        write_bytes_field(&mut dense, 1, &ids);
+        write_bytes_field(&mut dense, 8, &lats);
+        write_bytes_field(&mut dense, 9, &lons);
+
+        let build_way = |id: u64, tag_pairs: &[(u32, u32)], ref_ids: &[i64]| -> Vec<u8> {
+            let mut ks = Vec::new();
+            let mut vs = Vec::new();
+            for &(k, v) in tag_pairs {
+                write_varint(&mut ks, k as u64);
+                write_varint(&mut vs, v as u64);
+            }
+            let mut rs = Vec::new();
+            let mut p = 0i64;
+            for &r in ref_ids {
+                write_sint64(&mut rs, r - p);
+                p = r;
+            }
+            let mut w = Vec::new();
+            write_varint(&mut w, 1 << 3);
+            write_varint(&mut w, id);
+            write_bytes_field(&mut w, 2, &ks);
+            write_bytes_field(&mut w, 3, &vs);
+            write_bytes_field(&mut w, 8, &rs);
+            w
+        };
+
+        let mut group = Vec::new();
+        write_bytes_field(&mut group, 2, &dense);
+        // Surface way 1->2, tunnel way 2->3 (tunnel tag before highway tag), surface way 3->4.
+        write_bytes_field(&mut group, 3, &build_way(1, &[(1, 2)], &[1, 2]));
+        write_bytes_field(&mut group, 3, &build_way(2, &[(3, 4), (1, 2)], &[2, 3]));
+        write_bytes_field(&mut group, 3, &build_way(3, &[(1, 2)], &[3, 4]));
+
+        let mut prim = Vec::new();
+        write_bytes_field(&mut prim, 1, &st);
+        write_bytes_field(&mut prim, 2, &group);
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&prim).expect("zlib write");
+        let compressed = enc.finish().expect("zlib finish");
+        let mut blob = Vec::new();
+        write_bytes_field(&mut blob, 3, &compressed);
+        let mut header = Vec::new();
+        write_bytes_field(&mut header, 1, b"OSMData");
+        write_varint(&mut header, 3 << 3);
+        write_varint(&mut header, blob.len() as u64);
+        let mut pbf = Vec::new();
+        pbf.extend_from_slice(&(header.len() as u32).to_be_bytes());
+        pbf.extend_from_slice(&header);
+        pbf.extend_from_slice(&blob);
+
+        let (pts, tunnels, _) =
+            extract_sector_highway_centerline_with_tunnels(&pbf, BBox::coastal_intro_sector())
+                .expect("extracts highway with tunnels");
+        assert_eq!(pts.len(), 4);
+        assert_eq!(tunnels, vec![false, true, false]);
     }
 }

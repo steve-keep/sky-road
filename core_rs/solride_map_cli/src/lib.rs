@@ -8,9 +8,10 @@ pub mod terrain;
 
 use dem::DemGrid;
 use osm_pbf::{
-    extract_sector_highway_centerline_with_stats, extract_sector_world, CenterlineStats,
+    extract_sector_highway_centerline_with_tunnels, extract_sector_world, CenterlineStats,
+    WorldTunnel,
 };
-use projection::{resample_polyline, BBox, LocalProjection};
+use projection::{resample_polyline, BBox, LocalProjection, Point2D};
 use smoothing::{
     build_road_spline, build_route_summary_meta, serialize_road_spline_json,
     serialize_route_meta_json, RouteSummaryMeta, DEFAULT_META_PROFILE_POINTS,
@@ -80,8 +81,74 @@ pub struct SectorArtifacts {
     pub route_meta_json: String,
     pub route_meta: RouteSummaryMeta,
     pub waypoint_count: usize,
+    pub tunnel_count: usize,
+    pub tunnel_points: usize,
     pub centerline_stats: CenterlineStats,
     pub diagnostics: TerrainDiagnostics,
+}
+
+/// Replaces raw DSM roof elevations inside OSM `tunnel=*` spans with linear portal-to-portal
+/// interpolation, returning `(tunnel_spans, interpolated_waypoint_count)`.
+fn interpolate_tunnel_elevations(
+    resampled: &[(f64, Point2D)],
+    projected: &[Point2D],
+    tunnel_edge_flags: &[bool],
+    raw_elevations: &mut [f64],
+) -> (Vec<WorldTunnel>, usize) {
+    if projected.len() < 2
+        || tunnel_edge_flags.len() + 1 != projected.len()
+        || !tunnel_edge_flags.iter().any(|&f| f)
+    {
+        return (Vec::new(), 0);
+    }
+
+    let mut cum_dist = Vec::with_capacity(projected.len());
+    cum_dist.push(0.0);
+    for i in 1..projected.len() {
+        let dx = projected[i].x - projected[i - 1].x;
+        let dz = projected[i].z - projected[i - 1].z;
+        cum_dist.push(cum_dist[i - 1] + (dx * dx + dz * dz).sqrt());
+    }
+
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    let mut i = 0;
+    while i < tunnel_edge_flags.len() {
+        if tunnel_edge_flags[i] {
+            let start_d = cum_dist[i];
+            while i < tunnel_edge_flags.len() && tunnel_edge_flags[i] {
+                i += 1;
+            }
+            let end_d = cum_dist[i];
+            if end_d > start_d {
+                spans.push((start_d, end_d));
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    let mut tunnel_spans: Vec<WorldTunnel> = Vec::with_capacity(spans.len());
+    let mut interpolated = 0usize;
+    for (start_d, end_d) in spans {
+        tunnel_spans.push(WorldTunnel { start_m: start_d, end_m: end_d });
+        let left_idx = resampled.iter().rposition(|(d, _)| *d <= start_d);
+        let right_idx = resampled.iter().position(|(d, _)| *d >= end_d);
+        let (start_i, end_i) = match (left_idx, right_idx) {
+            (Some(l), Some(r)) if r > l => (l, r),
+            _ => continue,
+        };
+        let d0 = resampled[start_i].0;
+        let d1 = resampled[end_i].0;
+        let span = (d1 - d0).max(1e-6);
+        let y0 = raw_elevations[start_i];
+        let y1 = raw_elevations[end_i];
+        for (idx, elev) in raw_elevations.iter_mut().enumerate().take(end_i).skip(start_i + 1) {
+            let t = ((resampled[idx].0 - d0) / span).clamp(0.0, 1.0);
+            *elev = y0 + (y1 - y0) * t;
+            interpolated += 1;
+        }
+    }
+    (tunnel_spans, interpolated)
 }
 
 pub fn cli_banner() -> String {
@@ -98,8 +165,8 @@ pub fn build_sector_bundle(
     config: &SectorBuildConfig,
 ) -> Result<SectorArtifacts, String> {
     let dem = DemGrid::from_geotiff_bytes(dem_geotiff_bytes)?;
-    let (centerline_geo, centerline_stats) =
-        extract_sector_highway_centerline_with_stats(osm_pbf_bytes, config.bbox)?;
+    let (centerline_geo, tunnel_edge_flags, centerline_stats) =
+        extract_sector_highway_centerline_with_tunnels(osm_pbf_bytes, config.bbox)?;
     let origin = centerline_geo[0];
     let proj = LocalProjection::from_origin(origin);
     let projected: Vec<_> = centerline_geo.iter().map(|g| proj.project(*g)).collect();
@@ -113,6 +180,13 @@ pub fn build_sector_bundle(
         let geo = proj.unproject(*pt);
         raw_elevations.push(dem.sample_bilinear(geo.lat, geo.lon)? as f64);
     }
+    let (tunnels, tunnel_points) = interpolate_tunnel_elevations(
+        &resampled,
+        &projected,
+        &tunnel_edge_flags,
+        &mut raw_elevations,
+    );
+    let tunnel_count = tunnels.len();
 
     let spline = build_road_spline(&resampled, &raw_elevations, config.max_grade_pct)?;
     let road_spline_json = serialize_road_spline_json(&spline);
@@ -123,7 +197,7 @@ pub fn build_sector_bundle(
     let diagnostics = diagnose_terrain(&terrain, &spline, &config.terrain, WATER_PLANE_Y_M);
     let terrain_mask = build_terrain_mask(&terrain, &spline, &config.terrain)?;
     let terrain_mask_png = terrain_mask.to_png_bytes()?;
-    let sector_world = extract_sector_world(
+    let mut sector_world = extract_sector_world(
         osm_pbf_bytes,
         config.bbox,
         &proj,
@@ -131,6 +205,7 @@ pub fn build_sector_bundle(
         &spline,
         &config.sector_id,
     )?;
+    sector_world.tunnels = tunnels;
 
     Ok(SectorArtifacts {
         road_spline_json,
@@ -140,6 +215,8 @@ pub fn build_sector_bundle(
         route_meta_json,
         route_meta,
         waypoint_count: spline.len(),
+        tunnel_count,
+        tunnel_points,
         centerline_stats,
         diagnostics,
     })
@@ -187,11 +264,13 @@ pub fn build_sector_to_dir(
     fs::write(out_dir.join("route_meta.json"), bundle.route_meta_json)
         .map_err(|e| format!("Failed writing route_meta.json: {e}"))?;
     println!(
-        "[STITCH] sector={} ways_in_bbox={} stitched_nodes={} resolved_nodes={}",
+        "[STITCH] sector={} ways_in_bbox={} stitched_nodes={} resolved_nodes={} tunnels={} tunnel_pts={}",
         config.sector_id,
         bundle.centerline_stats.ways_in_bbox,
         bundle.centerline_stats.stitched_nodes,
-        bundle.centerline_stats.resolved_nodes
+        bundle.centerline_stats.resolved_nodes,
+        bundle.tunnel_count,
+        bundle.tunnel_points
     );
     println!(
         "[META] sector={} dist_m={:.1} gain_m={:.1} loss_m={:.1} avg_grade={:.2}% max_grade={:.2}% profile_pts={}",
@@ -407,5 +486,38 @@ mod tests {
         assert_eq!(count, bundle.waypoint_count);
         assert_eq!(json, bundle.road_spline_json);
         assert_eq!(bin, bundle.terrain_height_bin);
+    }
+
+    #[test]
+    fn interpolates_tunnel_roof_between_portals() {
+        let projected = vec![
+            Point2D { x: 0.0, z: 0.0 },
+            Point2D { x: 10.0, z: 0.0 },
+            Point2D { x: 30.0, z: 0.0 },
+            Point2D { x: 40.0, z: 0.0 },
+        ];
+        let resampled: Vec<(f64, Point2D)> = (0..=8)
+            .map(|i| {
+                let d = i as f64 * 5.0;
+                (d, Point2D { x: d, z: 0.0 })
+            })
+            .collect();
+        // Fake +120 m rock roof over tunnel segment [10.0 m .. 30.0 m].
+        let mut elev = vec![50.0, 50.0, 52.0, 170.0, 172.0, 170.0, 56.0, 56.0, 56.0];
+        let (spans, count) = interpolate_tunnel_elevations(
+            &resampled,
+            &projected,
+            &[false, true, false],
+            &mut elev,
+        );
+        assert_eq!(spans.len(), 1);
+        assert!((spans[0].start_m - 10.0).abs() < 1e-6);
+        assert!((spans[0].end_m - 30.0).abs() < 1e-6);
+        assert_eq!(count, 3);
+        assert!((elev[2] - 52.0).abs() < 1e-6);
+        assert!((elev[3] - 53.0).abs() < 1e-6);
+        assert!((elev[4] - 54.0).abs() < 1e-6);
+        assert!((elev[5] - 55.0).abs() < 1e-6);
+        assert!((elev[6] - 56.0).abs() < 1e-6);
     }
 }
