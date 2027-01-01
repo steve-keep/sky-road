@@ -380,13 +380,18 @@ mod tests {
             .collect();
 
         // Simulate a ~4.6 m GLO-30 pixel step (~29% before smoothing) on a mountain pass.
-        let dsm_step: Vec<f64> = (0..80).map(|i| if i < 40 { 400.0 } else { 395.4 }).collect();
+        let dsm_step: Vec<f64> = (0..80)
+            .map(|i| if i < 40 { 400.0 } else { 395.4 })
+            .collect();
         let smoothed_step = build_road_spline(&resampled, &dsm_step, 25.0).expect("smoothed pass");
         let max_g = smoothed_step
             .iter()
             .map(|w| w.grade_pct.abs())
             .fold(0.0f64, f64::max);
-        assert!(max_g < 15.0, "expected smoothed step < 15%, got {max_g:.2}%");
+        assert!(
+            max_g < 15.0,
+            "expected smoothed step < 15%, got {max_g:.2}%"
+        );
 
         // Sustained 12% climb preserves exact start/end heights under odd reflection.
         let climb_resampled: Vec<(f64, Point2D)> = (0..100)
