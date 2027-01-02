@@ -10,13 +10,13 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 
 uniform vec4 sand_color : source_color = vec4(0.71, 0.60, 0.44, 1.0);
 uniform vec4 damp_sand_color : source_color = vec4(0.49, 0.40, 0.30, 1.0);
-uniform vec4 grass_color : source_color = vec4(0.25, 0.39, 0.18, 1.0);
-uniform vec4 olive_scrub_color : source_color = vec4(0.36, 0.43, 0.23, 1.0);
-uniform vec4 dry_grass_color : source_color = vec4(0.51, 0.44, 0.26, 1.0);
-uniform vec4 cliff_light_color : source_color = vec4(0.65, 0.58, 0.48, 1.0);
-uniform vec4 cliff_warm_color : source_color = vec4(0.55, 0.46, 0.36, 1.0);
-uniform vec4 cliff_dark_color : source_color = vec4(0.35, 0.31, 0.26, 1.0);
-uniform vec4 crevice_color : source_color = vec4(0.21, 0.19, 0.17, 1.0);
+uniform vec4 grass_color : source_color = vec4(0.20, 0.35, 0.15, 1.0);
+uniform vec4 olive_scrub_color : source_color = vec4(0.32, 0.40, 0.20, 1.0);
+uniform vec4 dry_grass_color : source_color = vec4(0.49, 0.42, 0.25, 1.0);
+uniform vec4 cliff_light_color : source_color = vec4(0.64, 0.56, 0.46, 1.0);
+uniform vec4 cliff_warm_color : source_color = vec4(0.52, 0.43, 0.33, 1.0);
+uniform vec4 cliff_dark_color : source_color = vec4(0.28, 0.25, 0.22, 1.0);
+uniform vec4 crevice_color : source_color = vec4(0.16, 0.15, 0.14, 1.0);
 uniform vec4 gravel_color : source_color = vec4(0.54, 0.48, 0.39, 1.0);
 
 uniform bool use_mask_tex = false;
@@ -28,11 +28,11 @@ uniform vec2 terrain_texel_size = vec2(0.0, 0.0);
 
 uniform float sea_level_y : hint_range(-10.0, 10.0) = 0.0;
 uniform float sand_max_height : hint_range(0.5, 25.0) = 5.2;
-uniform float cliff_slope_start : hint_range(0.05, 0.9) = 0.13;
-uniform float cliff_slope_end : hint_range(0.15, 0.98) = 0.36;
+uniform float cliff_slope_start : hint_range(0.05, 0.9) = 0.11;
+uniform float cliff_slope_end : hint_range(0.15, 0.98) = 0.30;
 uniform float macro_scale : hint_range(0.005, 0.15) = 0.028;
 uniform float detail_scale : hint_range(0.02, 0.4) = 0.11;
-uniform float bump_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float bump_strength : hint_range(0.0, 1.0) = 0.56;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -144,7 +144,9 @@ void fragment() {
 	// Slope blend with subtle olive scrub pockets on cliff shelves.
 	float cliff_moss = smoothstep(0.52, 0.80, rock_broad) * (1.0 - smoothstep(0.45, 0.82, slope)) * step(2.0, h);
 	vec3 albedo = mix(flat_col, rock_col, mask_cliff);
-	albedo = mix(albedo, olive_scrub_color.rgb * 0.90, cliff_moss * 0.32);
+	albedo = mix(albedo, olive_scrub_color.rgb * 0.88, cliff_moss * 0.30);
+	// Subtle slope darkening preserves faceted rock silhouette contrast on distant mountain ridges.
+	albedo *= mix(1.0, 0.82, smoothstep(0.28, 0.72, slope));
 
 	// Warm compacted limestone gravel blend along the road shoulder (R mask or vertex fallback).
 	vec3 gravel_varied = gravel_color.rgb * mix(0.92, 1.08, ground_med);

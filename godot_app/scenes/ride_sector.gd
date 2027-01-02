@@ -7,6 +7,9 @@ extends Node3D
 
 const ROAD_WIDTH_M: float = 10.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
+const ROAD_EDGE_LINE_INSET_M: float = 0.50
+# Midpoint between the dashed yellow centerline (0.0 m) and right white edge line (ROAD_HALF_W - 0.50 m).
+const RIGHT_LANE_OFFSET_M: float = (ROAD_HALF_W - ROAD_EDGE_LINE_INSET_M) * 0.5
 const RIBBON_HALF_W: float = ROAD_HALF_W + 0.55
 const MITER_CLAMP: float = 1.65
 # Keep ocean surface & wave crests strictly below y=0.0 so shallow water never pokes into coastal berms.
@@ -703,17 +706,19 @@ func _setup_environment() -> void:
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 
-	# Keep distance fog color, density, and scatter locked to the panorama horizon (#EB9D68) with zero sky washout.
+	# Gentle warm atmospheric haze keeps mid/far mountain slopes rich and silhouettes crisp.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color("#EB9D68")
-	env.fog_light_energy = 0.90
-	env.fog_sun_scatter = 0.34
-	env.fog_density = 0.92
+	env.fog_light_color = Color("#D89A72")
+	env.fog_light_energy = 0.62
+	env.fog_sun_scatter = 0.12
+	env.fog_density = 0.42
 	env.fog_sky_affect = 0.0
-	env.fog_depth_begin = 85.0
-	env.fog_depth_end = 860.0
-	env.fog_depth_curve = 1.15
+	env.fog_depth_begin = 220.0
+	env.fog_depth_end = 1350.0
+	env.fog_depth_curve = 1.45
+	env.glow_intensity = 0.18
+	env.glow_bloom = 0.04
 
 	var sky_status: String = "procedural_fallback"
 	if _sky_panorama != null:
@@ -1523,7 +1528,9 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 		_rider_yaw_smooth = lerp_angle(_rider_yaw_smooth, raw_yaw, rider_yaw_alpha)
 
 	var rider_dir := Vector3(-sin(_rider_yaw_smooth), 0.0, -cos(_rider_yaw_smooth))
-	_cyclist.look_at_from_position(pos, pos + rider_dir, Vector3.UP)
+	var rider_right: Vector3 = rider_dir.cross(Vector3.UP).normalized()
+	var rider_pos: Vector3 = pos + rider_right * RIGHT_LANE_OFFSET_M
+	_cyclist.look_at_from_position(rider_pos, rider_pos + rider_dir, Vector3.UP)
 
 	var speed_mps: float = _speed_kmh / 3.6
 	var snapshot: Dictionary = {
@@ -1552,7 +1559,7 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 
 	var cam_fwd := Vector3(-sin(_cam_yaw_smooth), 0.0, -cos(_cam_yaw_smooth))
 	var cam_right: Vector3 = cam_fwd.cross(Vector3.UP).normalized()
-	# Keep rider and chase camera centered near u=0.5 with subtle inside-corner look bias.
+	# Track the rider's right-hand lane smoothly with subtle inside-corner look bias.
 	var desired_lat: float = clampf(curvature * 2.8, -0.55, 0.55)
 	_cam_lat_smooth = desired_lat if (snap or not _cam_initialized) else lerpf(_cam_lat_smooth, desired_lat, cam_pos_alpha)
 	var desired_pitch: float = clampf(grade * 0.08, -0.8, 1.0)
@@ -1560,17 +1567,21 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 
 	var in_tunnel: bool = _is_in_tunnel(_distance_m)
 	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -0.55, 0.55) if in_tunnel else _cam_lat_smooth
-	var desired_pos: Vector3 = pos - cam_fwd * 8.2 + cam_right * cam_lat_clamped + Vector3(0.0, 3.15 + _cam_pitch_smooth, 0.0)
+	var desired_pos: Vector3 = rider_pos - cam_fwd * 8.2 + cam_right * cam_lat_clamped + Vector3(0.0, 3.15 + _cam_pitch_smooth, 0.0)
 	if in_tunnel:
-		desired_pos.y = clampf(desired_pos.y, pos.y + 1.5, pos.y + 4.25)
+		desired_pos.y = clampf(desired_pos.y, rider_pos.y + 1.5, rider_pos.y + 4.25)
 	else:
-		var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.55
+		var min_ground: float = maxf(rider_pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.55
 		if desired_pos.y < min_ground:
 			desired_pos.y = min_ground
 
 	var look_ahead_s: Dictionary = _sample_pose(minf(_distance_m + CAM_LOOK_AHEAD_M, _total_length_m))
 	var look_ahead_pos := Vector3(float(look_ahead_s["x"]), float(look_ahead_s["y"]), float(look_ahead_s["z"]))
-	var desired_look: Vector3 = look_ahead_pos + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
+	var ahead_flat := Vector3(float(look_ahead_s["forward_x"]), 0.0, float(look_ahead_s["forward_z"]))
+	var ahead_dir: Vector3 = ahead_flat.normalized() if ahead_flat.length_squared() > 1e-6 else cam_fwd
+	var ahead_right: Vector3 = ahead_dir.cross(Vector3.UP).normalized()
+	var look_ahead_lane_pos: Vector3 = look_ahead_pos + ahead_right * RIGHT_LANE_OFFSET_M
+	var desired_look: Vector3 = look_ahead_lane_pos + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
 
 	if snap or not _cam_initialized:
 		_cam_smooth_pos = desired_pos

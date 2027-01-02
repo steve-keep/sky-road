@@ -214,11 +214,7 @@ impl RoadSpline {
             (self.points[idx - 1], self.points[idx + 1])
         };
         let span = (b.distance_m - a.distance_m).max(1e-6);
-        (
-            (b.x - a.x) / span,
-            (b.y - a.y) / span,
-            (b.z - a.z) / span,
-        )
+        ((b.x - a.x) / span, (b.y - a.y) / span, (b.z - a.z) / span)
     }
 
     fn find_segment_binary(&self, dist: f32) -> usize {
