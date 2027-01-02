@@ -7,24 +7,31 @@ extends Node3D
 
 const ROAD_WIDTH_M: float = 10.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
+const SHOULDER_WIDTH_M: float = 1.5
+# Global lateral clearance radius from centerline: tarmac half-width + shoulder buffer (matches terrain.rs 6.5 m).
+const ROAD_CLEARANCE_M: float = ROAD_HALF_W + SHOULDER_WIDTH_M
 const ROAD_EDGE_LINE_INSET_M: float = 0.50
 # Midpoint between the dashed yellow centerline (0.0 m) and right white edge line (ROAD_HALF_W - 0.50 m).
 const RIGHT_LANE_OFFSET_M: float = (ROAD_HALF_W - ROAD_EDGE_LINE_INSET_M) * 0.5
 const RIBBON_HALF_W: float = ROAD_HALF_W + 0.55
 const MITER_CLAMP: float = 1.65
+const ROAD_GRID_CELL_M: float = 16.0
 # Keep ocean surface & wave crests strictly below y=0.0 so shallow water never pokes into coastal berms.
 const OCEAN_LEVEL_Y: float = -0.18
 const DEFAULT_SPEED_KMH: float = 28.0
 const MIN_SPEED_KMH: float = 10.0
 const MAX_SPEED_KMH: float = 60.0
 const SPEED_STEP_KMH: float = 4.0
-const BASE_FOV_DEG: float = 62.0
-const MAX_FOV_DEG: float = 69.0
-const RIDER_YAW_DAMPING: float = 10.0
-const CAM_YAW_DAMPING: float = 4.2
-const CAM_POS_DAMPING: float = 5.2
-const CAM_LOOK_DAMPING: float = 6.5
-const CAM_LOOK_AHEAD_M: float = 12.5
+const BASE_FOV_DEG: float = 65.0
+const MAX_FOV_DEG: float = 70.0
+const RIDER_YAW_DAMPING: float = 10.5
+const CAM_YAW_DAMPING: float = 5.8
+const CAM_POS_DAMPING: float = 7.5
+const CAM_LOOK_DAMPING: float = 9.0
+const CAM_FOLLOW_DISTANCE_M: float = 3.0
+const CAM_FOLLOW_HEIGHT_M: float = 1.48
+const CAM_LOOK_AHEAD_M: float = 5.5
+const CAM_LOOK_HEIGHT_OFFSET_M: float = 0.05
 
 const ENV_PRESET_PATH: String = "res://lookdev/mediterranean_coast_env.tres"
 const SKY_PANORAMA_NAME: String = "mallorca_sunset_panorama.png"
@@ -45,6 +52,9 @@ var _waypoints: Array[Dictionary] = []
 var _wp_pos_arr: PackedVector3Array = PackedVector3Array()
 var _wp_dist_arr: PackedFloat32Array = PackedFloat32Array()
 var _wp_grade_arr: PackedFloat32Array = PackedFloat32Array()
+var _wp_seg_fwd_arr: PackedVector2Array = PackedVector2Array()
+var _wp_seg_mid_dist_arr: PackedFloat32Array = PackedFloat32Array()
+var _road_grid: Dictionary = {}
 var _last_seg_hint: int = 0
 var _total_length_m: float = 0.0
 var _terrain_grid: Dictionary = {}
@@ -264,6 +274,130 @@ func _rebuild_waypoint_cache() -> void:
 		_wp_pos_arr[i] = Vector3(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)), float(wp.get("z", 0.0)))
 		_wp_dist_arr[i] = float(wp.get("distance_m", 0.0))
 		_wp_grade_arr[i] = float(wp.get("grade_pct", 0.0))
+	_build_road_spatial_grid()
+
+
+func _build_road_spatial_grid() -> void:
+	_road_grid.clear()
+	var n: int = _wp_pos_arr.size()
+	var seg_count: int = maxi(0, n - 1)
+	_wp_seg_fwd_arr.resize(seg_count)
+	_wp_seg_mid_dist_arr.resize(seg_count)
+	if seg_count == 0:
+		return
+	var inv_cell: float = 1.0 / ROAD_GRID_CELL_M
+	var temp_buckets: Dictionary = {}
+	for i in range(seg_count):
+		var a: Vector3 = _wp_pos_arr[i]
+		var b: Vector3 = _wp_pos_arr[i + 1]
+		var dx: float = b.x - a.x
+		var dz: float = b.z - a.z
+		var seg_len: float = sqrt(dx * dx + dz * dz)
+		if seg_len > 1e-4:
+			_wp_seg_fwd_arr[i] = Vector2(dx / seg_len, dz / seg_len)
+		else:
+			_wp_seg_fwd_arr[i] = Vector2.ZERO
+		_wp_seg_mid_dist_arr[i] = (_wp_dist_arr[i] + _wp_dist_arr[i + 1]) * 0.5
+		var cx0: int = int(floor(minf(a.x, b.x) * inv_cell))
+		var cx1: int = int(floor(maxf(a.x, b.x) * inv_cell))
+		var cz0: int = int(floor(minf(a.z, b.z) * inv_cell))
+		var cz1: int = int(floor(maxf(a.z, b.z) * inv_cell))
+		for cx in range(cx0, cx1 + 1):
+			for cz in range(cz0, cz1 + 1):
+				var key := Vector2i(cx, cz)
+				if not temp_buckets.has(key):
+					temp_buckets[key] = [i]
+				else:
+					(temp_buckets[key] as Array).append(i)
+	for key_var in temp_buckets.keys():
+		var arr: Array = temp_buckets[key_var] as Array
+		var packed := PackedInt32Array()
+		packed.resize(arr.size())
+		for j in range(arr.size()):
+			packed[j] = int(arr[j])
+		_road_grid[key_var] = packed
+
+
+func _min_distance_to_road_xz(pos: Vector3, max_search_m: float = 48.0) -> float:
+	if _road_grid.is_empty():
+		return max_search_m + 1.0
+	var inv_cell: float = 1.0 / ROAD_GRID_CELL_M
+	var cx0: int = int(floor((pos.x - max_search_m) * inv_cell))
+	var cx1: int = int(floor((pos.x + max_search_m) * inv_cell))
+	var cz0: int = int(floor((pos.z - max_search_m) * inv_cell))
+	var cz1: int = int(floor((pos.z + max_search_m) * inv_cell))
+	var best_sq: float = max_search_m * max_search_m
+	var found: bool = false
+	for cx in range(cx0, cx1 + 1):
+		for cz in range(cz0, cz1 + 1):
+			var key := Vector2i(cx, cz)
+			if not _road_grid.has(key):
+				continue
+			var bucket: PackedInt32Array = _road_grid[key]
+			for bi in range(bucket.size()):
+				var i: int = bucket[bi]
+				var a: Vector3 = _wp_pos_arr[i]
+				var b: Vector3 = _wp_pos_arr[i + 1]
+				var ab_x: float = b.x - a.x
+				var ab_z: float = b.z - a.z
+				var len_sq: float = maxf(ab_x * ab_x + ab_z * ab_z, 1e-4)
+				var t: float = clampf(((pos.x - a.x) * ab_x + (pos.z - a.z) * ab_z) / len_sq, 0.0, 1.0)
+				var dx: float = pos.x - (a.x + ab_x * t)
+				var dz: float = pos.z - (a.z + ab_z * t)
+				var d_sq: float = dx * dx + dz * dz
+				if d_sq <= best_sq:
+					best_sq = d_sq
+					found = true
+	return sqrt(best_sq) if found else (max_search_m + 1.0)
+
+
+func _min_distance_to_other_road_xz(
+	wx: float,
+	wz: float,
+	ref_dist_m: float,
+	ref_fwd_x: float,
+	ref_fwd_z: float,
+	max_search_m: float = 24.0,
+	skip_arc_m: float = 10.0
+) -> float:
+	if _road_grid.is_empty():
+		return max_search_m + 1.0
+	var ref_len: float = sqrt(ref_fwd_x * ref_fwd_x + ref_fwd_z * ref_fwd_z)
+	var rfx: float = (ref_fwd_x / ref_len) if ref_len > 1e-4 else 0.0
+	var rfz: float = (ref_fwd_z / ref_len) if ref_len > 1e-4 else 0.0
+	var inv_cell: float = 1.0 / ROAD_GRID_CELL_M
+	var cx0: int = int(floor((wx - max_search_m) * inv_cell))
+	var cx1: int = int(floor((wx + max_search_m) * inv_cell))
+	var cz0: int = int(floor((wz - max_search_m) * inv_cell))
+	var cz1: int = int(floor((wz + max_search_m) * inv_cell))
+	var best_sq: float = max_search_m * max_search_m
+	var found: bool = false
+	for cx in range(cx0, cx1 + 1):
+		for cz in range(cz0, cz1 + 1):
+			var key := Vector2i(cx, cz)
+			if not _road_grid.has(key):
+				continue
+			var bucket: PackedInt32Array = _road_grid[key]
+			for bi in range(bucket.size()):
+				var i: int = bucket[bi]
+				var arc_diff: float = absf(_wp_seg_mid_dist_arr[i] - ref_dist_m)
+				if arc_diff <= skip_arc_m:
+					var sf: Vector2 = _wp_seg_fwd_arr[i]
+					if ref_len <= 1e-4 or (sf.x * rfx + sf.y * rfz) > 0.0:
+						continue
+				var a: Vector3 = _wp_pos_arr[i]
+				var b: Vector3 = _wp_pos_arr[i + 1]
+				var ab_x: float = b.x - a.x
+				var ab_z: float = b.z - a.z
+				var len_sq: float = maxf(ab_x * ab_x + ab_z * ab_z, 1e-4)
+				var t: float = clampf(((wx - a.x) * ab_x + (wz - a.z) * ab_z) / len_sq, 0.0, 1.0)
+				var dx: float = wx - (a.x + ab_x * t)
+				var dz: float = wz - (a.z + ab_z * t)
+				var d_sq: float = dx * dx + dz * dz
+				if d_sq <= best_sq:
+					best_sq = d_sq
+					found = true
+	return sqrt(best_sq) if found else (max_search_m + 1.0)
 
 
 func _show_loading_screen() -> void:
@@ -697,13 +831,15 @@ func _setup_environment() -> void:
 	sun.light_energy = 1.18
 	sun.light_indirect_energy = 0.58
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.0
-	sun.shadow_blur = 1.85
+	sun.shadow_bias = 0.10
+	sun.shadow_normal_bias = 2.2
+	sun.shadow_blur = 1.5
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 135.0
+	sun.directional_shadow_split_1 = 0.25
+	sun.directional_shadow_max_distance = 120.0
 	sun.directional_shadow_fade_start = 0.80
 	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_pancake_size = 20.0
 	add_child(sun)
 
 	# Gentle warm atmospheric haze keeps mid/far mountain slopes rich and silhouettes crisp.
@@ -987,37 +1123,9 @@ func _smoothstep01(x: float) -> float:
 
 
 func _approx_dist_to_road(wx: float, wz: float) -> float:
-	var n: int = _wp_pos_arr.size()
-	if n < 2:
+	if _wp_pos_arr.size() < 2:
 		return 999.0
-	var seg_count: int = n - 1
-	var best_coarse_sq: float = INF
-	var best_coarse_i: int = 0
-	var stride: int = maxi(1, seg_count / 40)
-	var ci: int = 0
-	while ci <= seg_count:
-		var cp: Vector3 = _wp_pos_arr[ci]
-		var dx_c: float = wx - cp.x
-		var dz_c: float = wz - cp.z
-		var d_sq_c: float = dx_c * dx_c + dz_c * dz_c
-		if d_sq_c < best_coarse_sq:
-			best_coarse_sq = d_sq_c
-			best_coarse_i = mini(ci, seg_count - 1)
-		ci += stride
-	var lo: int = maxi(0, best_coarse_i - stride)
-	var hi: int = mini(seg_count - 1, best_coarse_i + stride)
-	var best_sq: float = INF
-	for i in range(lo, hi + 1):
-		var a: Vector3 = _wp_pos_arr[i]
-		var b: Vector3 = _wp_pos_arr[i + 1]
-		var ab_x: float = b.x - a.x
-		var ab_z: float = b.z - a.z
-		var len_sq: float = maxf(ab_x * ab_x + ab_z * ab_z, 1e-4)
-		var t: float = clampf(((wx - a.x) * ab_x + (wz - a.z) * ab_z) / len_sq, 0.0, 1.0)
-		var dx: float = wx - (a.x + ab_x * t)
-		var dz: float = wz - (a.z + ab_z * t)
-		best_sq = minf(best_sq, dx * dx + dz * dz)
-	return sqrt(best_sq)
+	return _min_distance_to_road_xz(Vector3(wx, 0.0, wz), 64.0)
 
 
 func _coastal_profile_dy(lat_offset: float, dist_m: float) -> float:
@@ -1236,6 +1344,8 @@ func _build_road_ribbon() -> void:
 	road.name = "RoadRibbon"
 	road.mesh = road_mesh
 	road.material_override = mat
+	# Receive shadows from cyclist, walls, and trees without self-shadowing acne on flat tarmac.
+	road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(road)
 
 	# Shoulders & deep dynamic skirts share the exact same clamped mitered vertex frames.
@@ -1397,7 +1507,8 @@ func _build_road_edge_kit() -> void:
 		Callable(self, "_sample_terrain_height_near"),
 		osm_barriers,
 		_tunnel_spans,
-		_mitered_road_frames
+		_mitered_road_frames,
+		Callable(self, "_min_distance_to_other_road_xz")
 	)
 	_safe_log(
 		"INFO",
@@ -1405,6 +1516,8 @@ func _build_road_edge_kit() -> void:
 		"RoadEdgeKit: retaining_segs=" + str(int(edge_stats.get("retaining_segs", 0)))
 		+ " guardrail_segs=" + str(int(edge_stats.get("guardrail_segs", 0)))
 		+ " open_segs=" + str(int(edge_stats.get("open_segs", 0)))
+		+ " walls_clipped=" + str(int(edge_stats.get("walls_clipped", 0)))
+		+ " bollards_clipped=" + str(int(edge_stats.get("bollards_clipped", 0)))
 	)
 
 
@@ -1422,7 +1535,9 @@ func _build_foliage_scatter() -> void:
 		zones,
 		_terrain_mask_img,
 		_terrain_bounds,
-		_plugin_resolver
+		_plugin_resolver,
+		Callable(self, "_min_distance_to_road_xz"),
+		ROAD_CLEARANCE_M
 	)
 
 
@@ -1438,13 +1553,15 @@ func _build_hero_landmarks() -> void:
 		Callable(self, "_sample_pose"),
 		Callable(self, "_sample_terrain_height"),
 		world_landmarks,
-		_plugin_resolver
+		_plugin_resolver,
+		Callable(self, "_min_distance_to_road_xz"),
+		ROAD_CLEARANCE_M
 	)
 
 
 func _build_sector_world_features() -> Dictionary:
 	if _sector_world.is_empty():
-		return {"buildings": 0, "buildings_culled": 0, "cull_road": 0, "cull_size": 0, "cull_terrain": 0, "barriers": 0}
+		return {"buildings": 0, "buildings_culled": 0, "cull_road": 0, "cull_size": 0, "cull_terrain": 0, "barriers": 0, "barriers_culled": 0}
 	var builder := SectorWorldBuilder.new()
 	builder.name = "SectorWorldFeatures"
 	add_child(builder)
@@ -1453,7 +1570,7 @@ func _build_sector_world_features() -> Dictionary:
 		Callable(self, "_sample_terrain_height"),
 		_plugin_resolver,
 		Callable(self, "_approx_dist_to_road"),
-		ROAD_HALF_W + 1.5
+		ROAD_CLEARANCE_M
 	)
 
 
@@ -1560,18 +1677,18 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	var cam_fwd := Vector3(-sin(_cam_yaw_smooth), 0.0, -cos(_cam_yaw_smooth))
 	var cam_right: Vector3 = cam_fwd.cross(Vector3.UP).normalized()
 	# Track the rider's right-hand lane smoothly with subtle inside-corner look bias.
-	var desired_lat: float = clampf(curvature * 2.8, -0.55, 0.55)
+	var desired_lat: float = clampf(curvature * 1.4, -0.32, 0.32)
 	_cam_lat_smooth = desired_lat if (snap or not _cam_initialized) else lerpf(_cam_lat_smooth, desired_lat, cam_pos_alpha)
-	var desired_pitch: float = clampf(grade * 0.08, -0.8, 1.0)
+	var desired_pitch: float = clampf(grade * 0.02, -0.22, 0.28)
 	_cam_pitch_smooth = desired_pitch if (snap or not _cam_initialized) else lerpf(_cam_pitch_smooth, desired_pitch, cam_pos_alpha)
 
 	var in_tunnel: bool = _is_in_tunnel(_distance_m)
-	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -0.55, 0.55) if in_tunnel else _cam_lat_smooth
-	var desired_pos: Vector3 = rider_pos - cam_fwd * 8.2 + cam_right * cam_lat_clamped + Vector3(0.0, 3.15 + _cam_pitch_smooth, 0.0)
+	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -0.28, 0.28) if in_tunnel else _cam_lat_smooth
+	var desired_pos: Vector3 = rider_pos - cam_fwd * CAM_FOLLOW_DISTANCE_M + cam_right * cam_lat_clamped + Vector3(0.0, CAM_FOLLOW_HEIGHT_M + _cam_pitch_smooth, 0.0)
 	if in_tunnel:
-		desired_pos.y = clampf(desired_pos.y, rider_pos.y + 1.5, rider_pos.y + 4.25)
+		desired_pos.y = clampf(desired_pos.y, rider_pos.y + 1.15, rider_pos.y + 2.8)
 	else:
-		var min_ground: float = maxf(rider_pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.55
+		var min_ground: float = maxf(rider_pos.y + 1.10, _sample_terrain_height(desired_pos.x, desired_pos.z) + 0.85)
 		if desired_pos.y < min_ground:
 			desired_pos.y = min_ground
 
@@ -1581,7 +1698,7 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	var ahead_dir: Vector3 = ahead_flat.normalized() if ahead_flat.length_squared() > 1e-6 else cam_fwd
 	var ahead_right: Vector3 = ahead_dir.cross(Vector3.UP).normalized()
 	var look_ahead_lane_pos: Vector3 = look_ahead_pos + ahead_right * RIGHT_LANE_OFFSET_M
-	var desired_look: Vector3 = look_ahead_lane_pos + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
+	var desired_look: Vector3 = look_ahead_lane_pos + Vector3(0.0, CAM_LOOK_HEIGHT_OFFSET_M - _cam_pitch_smooth * 0.25, 0.0)
 
 	if snap or not _cam_initialized:
 		_cam_smooth_pos = desired_pos

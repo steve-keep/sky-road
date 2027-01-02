@@ -10,13 +10,37 @@ class_name HeroLandmarks
 var _windmill_sails: Array[Node3D] = []
 
 
+const DEFAULT_ROAD_CLEARANCE_M: float = 6.5
+
+
+func _landmark_radius(kind: String) -> float:
+	match kind:
+		"windmill":
+			return 6.5
+		"tower", "watchtower":
+			return 5.5
+		"village":
+			return 12.0
+		_:
+			return 7.0
+
+
+func _is_clear_of_road(wx: float, wz: float, kind: String, road_dist_fn: Callable, road_clearance_m: float) -> bool:
+	if not road_dist_fn.is_valid():
+		return true
+	var d_road: float = float(road_dist_fn.call(Vector3(wx, 0.0, wz)))
+	return d_road >= (road_clearance_m + _landmark_radius(kind))
+
+
 func build(
 	route_id: String,
 	total_length_m: float,
 	sample_fn: Callable,
 	terrain_fn: Callable,
 	world_landmarks: Array = [],
-	plugin_resolver: MallorcaPluginResolver = null
+	plugin_resolver: MallorcaPluginResolver = null,
+	road_dist_fn: Callable = Callable(),
+	road_clearance_m: float = DEFAULT_ROAD_CLEARANCE_M
 ) -> void:
 	if total_length_m < 40.0:
 		return
@@ -25,7 +49,7 @@ func build(
 	if not world_landmarks.is_empty():
 		for item in world_landmarks:
 			if item is Dictionary:
-				_place_world_landmark(item as Dictionary, sample_fn, terrain_fn, plugin_resolver)
+				_place_world_landmark(item as Dictionary, sample_fn, terrain_fn, plugin_resolver, road_dist_fn, road_clearance_m)
 		if get_child_count() > 0:
 			return
 
@@ -38,27 +62,29 @@ func build(
 			if parsed is Array:
 				for item in parsed:
 					if item is Dictionary:
-						_place_manifest_landmark(item, sample_fn, terrain_fn)
+						_place_manifest_landmark(item, sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 				if get_child_count() > 0:
 					return
 
 	# Fallback preview landmarks when no sector_world.json or landmarks.json is bundled.
-	_try_place(92.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
-	_try_place(190.0, total_length_m, 26.0, "watchtower", sample_fn, terrain_fn)
-	_try_place(315.0, total_length_m, -28.0, "villa", sample_fn, terrain_fn)
-	_try_place(510.0, total_length_m, 44.0, "village", sample_fn, terrain_fn)
+	_try_place(92.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
+	_try_place(190.0, total_length_m, 26.0, "watchtower", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
+	_try_place(315.0, total_length_m, -28.0, "villa", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
+	_try_place(510.0, total_length_m, 44.0, "village", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 
 	if total_length_m > 1100.0:
-		_try_place(860.0, total_length_m, -30.0, "watchtower", sample_fn, terrain_fn)
+		_try_place(860.0, total_length_m, -30.0, "watchtower", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 	if total_length_m > 1700.0:
-		_try_place(1320.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn)
+		_try_place(1320.0, total_length_m, -26.0, "windmill", sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 
 
 func _place_world_landmark(
 	entry: Dictionary,
 	sample_fn: Callable,
 	terrain_fn: Callable,
-	plugin_resolver: MallorcaPluginResolver
+	plugin_resolver: MallorcaPluginResolver,
+	road_dist_fn: Callable,
+	road_clearance_m: float
 ) -> void:
 	var pos_var: Variant = entry.get("position", [])
 	if not (pos_var is Array) or (pos_var as Array).size() < 3:
@@ -66,6 +92,9 @@ func _place_world_landmark(
 	var p: Array = pos_var as Array
 	var wx: float = float(p[0])
 	var wz: float = float(p[2])
+	var kind: String = str(entry.get("kind", "tower"))
+	if not _is_clear_of_road(wx, wz, kind, road_dist_fn, road_clearance_m):
+		return
 	var ground_y: float = float(p[1])
 	var ty: float = float(terrain_fn.call(wx, wz))
 	if ty > -9000.0:
@@ -79,7 +108,6 @@ func _place_world_landmark(
 			return
 		ground_y = lo_y if lo_y > -9000.0 else ty
 	var spawn_pos := Vector3(wx, ground_y - 2.6, wz)
-	var kind: String = str(entry.get("kind", "tower"))
 
 	var node: Node3D = null
 	if plugin_resolver != null:
@@ -115,11 +143,13 @@ func _try_place(
 	offset_m: float,
 	kind: String,
 	sample_fn: Callable,
-	terrain_fn: Callable
+	terrain_fn: Callable,
+	road_dist_fn: Callable,
+	road_clearance_m: float
 ) -> void:
 	if dist_m >= total_length_m - 18.0:
 		return
-	_place_by_distance(dist_m, offset_m, kind, sample_fn, terrain_fn)
+	_place_by_distance(dist_m, offset_m, kind, sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 
 
 func _process(delta: float) -> void:
@@ -128,14 +158,28 @@ func _process(delta: float) -> void:
 			sail.rotation.z -= delta * 0.52
 
 
-func _place_manifest_landmark(entry: Dictionary, sample_fn: Callable, terrain_fn: Callable) -> void:
+func _place_manifest_landmark(
+	entry: Dictionary,
+	sample_fn: Callable,
+	terrain_fn: Callable,
+	road_dist_fn: Callable,
+	road_clearance_m: float
+) -> void:
 	var kind: String = str(entry.get("kind", "villa"))
 	var dist_m: float = float(entry.get("distance_m", 100.0))
 	var offset_m: float = float(entry.get("offset_m", -25.0))
-	_place_by_distance(dist_m, offset_m, kind, sample_fn, terrain_fn)
+	_place_by_distance(dist_m, offset_m, kind, sample_fn, terrain_fn, road_dist_fn, road_clearance_m)
 
 
-func _place_by_distance(dist_m: float, offset_m: float, kind: String, sample_fn: Callable, terrain_fn: Callable) -> void:
+func _place_by_distance(
+	dist_m: float,
+	offset_m: float,
+	kind: String,
+	sample_fn: Callable,
+	terrain_fn: Callable,
+	road_dist_fn: Callable,
+	road_clearance_m: float
+) -> void:
 	var s: Dictionary = sample_fn.call(dist_m)
 	var pos := Vector3(float(s.get("x", 0.0)), float(s.get("y", 0.0)), float(s.get("z", 0.0)))
 	var fwd := Vector3(float(s.get("forward_x", 0.0)), 0.0, float(s.get("forward_z", -1.0)))
@@ -146,6 +190,8 @@ func _place_by_distance(dist_m: float, offset_m: float, kind: String, sample_fn:
 
 	var wx: float = pos.x + right.x * offset_m
 	var wz: float = pos.z + right.z * offset_m
+	if not _is_clear_of_road(wx, wz, kind, road_dist_fn, road_clearance_m):
+		return
 	var wy: float = float(terrain_fn.call(wx, wz))
 	if wy < -9000.0:
 		wy = pos.y + (6.0 if offset_m < 0.0 else -1.0)

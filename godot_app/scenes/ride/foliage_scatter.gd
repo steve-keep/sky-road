@@ -5,9 +5,16 @@ class_name FoliageScatter
 # Enforces strict road-wall clearance, slope clamping, and 4-corner footprint height verification
 # so zero trees, shrubs, or limestone boulders float on steep cliff faces or clip through asphalt.
 
-const ROAD_CLEARANCE_M: float = 7.2
-const TREE_CLEARANCE_M: float = 9.0
+const ROAD_CLEARANCE_M: float = 6.5
+const TREE_CLEARANCE_M: float = 8.5
 const WIND_SHADER_PATH: String = "res://shaders/foliage_wind.gdshader"
+
+
+func _is_clear_of_road(wx: float, wz: float, prop_radius_m: float, road_dist_fn: Callable, road_clearance_m: float) -> bool:
+	if not road_dist_fn.is_valid():
+		return true
+	var d_road: float = float(road_dist_fn.call(Vector3(wx, 0.0, wz)))
+	return d_road >= (road_clearance_m + prop_radius_m)
 
 
 func build(
@@ -18,7 +25,9 @@ func build(
 	zones: Array = [],
 	terrain_mask_img: Image = null,
 	terrain_bounds: Dictionary = {},
-	plugin_resolver: MallorcaPluginResolver = null
+	plugin_resolver: MallorcaPluginResolver = null,
+	road_dist_fn: Callable = Callable(),
+	road_clearance_m: float = ROAD_CLEARANCE_M
 ) -> void:
 	if total_length_m < 20.0:
 		return
@@ -56,10 +65,12 @@ func build(
 		for attempt in range(5):
 			var base_h: int = _world_hash(pos.x + float(attempt) * 1.37, pos.z - float(attempt) * 1.91, route_seed)
 			var side: float = -1.0 if (attempt < 2) else 1.0
-			var dist_out: float = lerpf(ROAD_CLEARANCE_M, 40.0, _hash_01(base_h, 1))
+			var dist_out: float = lerpf(road_clearance_m + 0.5, 40.0, _hash_01(base_h, 1))
 			var jitter_fwd: float = lerpf(-5.5, 5.5, _hash_01(base_h, 2))
 			var wx: float = pos.x + right.x * (side * dist_out) + fwd.x * jitter_fwd
 			var wz: float = pos.z + right.z * (side * dist_out) + fwd.z * jitter_fwd
+			if not _is_clear_of_road(wx, wz, 0.45, road_dist_fn, road_clearance_m):
+				continue
 			var wy: float = float(terrain_fn.call(wx, wz, d))
 			if wy < 0.35 or wy < -9000.0:
 				continue
@@ -83,6 +94,8 @@ func build(
 
 			# Steep cliff faces get deeply anchored limestone outcrops instead of flat green walls.
 			if (steep_cliff or (side < 0.0 and dist_out > 10.5 and dist_out < 36.0 and roll < 0.28)):
+				if not _is_clear_of_road(wx, wz, 2.2, road_dist_fn, road_clearance_m):
+					continue
 				var cfp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
 				if bool(cfp["valid"]) and float(cfp["slope"]) > 0.26:
 					var c_sc: Vector3 = Vector3(
@@ -117,6 +130,8 @@ func build(
 
 			match species:
 				"palm":
+					if not _is_clear_of_road(wx, wz, 1.6, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.35, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.34 and float(fp["drop"]) <= 0.85:
 						var sc: float = lerpf(0.86, 1.28, scale_u)
@@ -124,6 +139,8 @@ func build(
 						palm_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 						palm_c.append(Color(phase, 0.0, 0.0, 1.0))
 				"pine":
+					if not _is_clear_of_road(wx, wz, 2.0, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.65, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 1.05:
 						var sc: float = lerpf(0.88, 1.42, scale_u)
@@ -131,6 +148,8 @@ func build(
 						pine_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 						pine_c.append(Color(phase, 0.0, 0.0, 1.0))
 				"cypress":
+					if not _is_clear_of_road(wx, wz, 1.1, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.38 and float(fp["drop"]) <= 0.78:
 						var sc: float = lerpf(0.86, 1.34, scale_u)
@@ -138,6 +157,8 @@ func build(
 						cypress_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 						cypress_c.append(Color(phase, 0.0, 0.0, 1.0))
 				"olive":
+					if not _is_clear_of_road(wx, wz, 1.8, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 1.55, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.36 and float(fp["drop"]) <= 0.95:
 						var sc: float = lerpf(0.82, 1.24, scale_u)
@@ -145,6 +166,8 @@ func build(
 						olive_xf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 						olive_c.append(Color(phase, 0.0, 0.0, 1.0))
 				"boulder":
+					if not _is_clear_of_road(wx, wz, 1.1, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.95, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.44 and float(fp["drop"]) <= 0.72:
 						var sc: float = lerpf(0.76, 1.38, scale_u)
@@ -154,6 +177,8 @@ func build(
 						var b: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt_x) * Basis(Vector3.BACK, tilt_z)
 						boulder_xf.append(Transform3D(b.scaled(Vector3.ONE * sc), Vector3(wx, seat_y, wz)))
 				"scrub":
+					if not _is_clear_of_road(wx, wz, 0.9, road_dist_fn, road_clearance_m):
+						continue
 					var fp: Dictionary = _sample_footprint(terrain_fn, wx, wz, 0.85, d, wy)
 					if bool(fp["valid"]) and float(fp["slope"]) <= 0.48 and float(fp["drop"]) <= 0.70:
 						var sc: float = lerpf(0.78, 1.32, scale_u)
@@ -183,7 +208,7 @@ func build(
 			var toe_off: float = lerpf(8.2, 11.4, _hash_01(toe_seed, 1)) if toe_side < 0.0 else lerpf(8.3, 11.7, _hash_01(toe_seed, 1))
 			var tx: float = pos.x + right.x * (toe_side * toe_off) + fwd.x * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
 			var tz: float = pos.z + right.z * (toe_side * toe_off) + fwd.z * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
-			var ty: float = float(terrain_fn.call(tx, tz, d))
+			var ty: float = float(terrain_fn.call(tx, tz, d)) if _is_clear_of_road(tx, tz, 1.1, road_dist_fn, road_clearance_m) else -9999.0
 			if ty >= 1.1 and ty > -9000.0:
 				var th: int = _world_hash(tx, tz, route_seed + 193)
 				var tyaw: float = _hash_01(th, 3) * TAU

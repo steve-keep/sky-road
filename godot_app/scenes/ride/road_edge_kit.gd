@@ -10,6 +10,7 @@ class_name RoadEdgeKit
 const ROAD_HALF_W: float = 5.0
 const WALL_SHOULDER_BUFFER_M: float = 1.25
 const GUARDRAIL_SHOULDER_BUFFER_M: float = 1.15
+const BARRIER_CLEARANCE_MARGIN_M: float = 0.75
 const BOLLARD_OUTER_OFFSET_M: float = 2.35
 const MITER_CLAMP: float = 1.65
 const BOLLARD_STRAIGHT_INTERVAL: float = 48.0
@@ -29,17 +30,24 @@ func build(
 	terrain_fn: Callable,
 	osm_barriers: Array = [],
 	tunnel_spans: Array[Vector2] = [],
-	mitered_frames: Array[Dictionary] = []
+	mitered_frames: Array[Dictionary] = [],
+	other_road_dist_fn: Callable = Callable()
 ) -> Dictionary:
-	var stats: Dictionary = {"retaining_segs": 0, "guardrail_segs": 0, "open_segs": 0}
+	var stats: Dictionary = {
+		"retaining_segs": 0,
+		"guardrail_segs": 0,
+		"open_segs": 0,
+		"walls_clipped": 0,
+		"bollards_clipped": 0,
+	}
 	var frames: Array[Dictionary] = mitered_frames
 	if frames.size() < 2:
 		if waypoints.size() < 2:
 			return stats
 		frames = _compute_fallback_miter_frames(waypoints)
 	var barrier_segs: PackedVector2Array = _extract_wall_barrier_segments(osm_barriers)
-	stats = _build_walls_and_guardrails(frames, terrain_fn, barrier_segs, tunnel_spans)
-	_build_chevron_bollards(total_length_m, sample_fn, tunnel_spans)
+	stats = _build_walls_and_guardrails(frames, terrain_fn, barrier_segs, tunnel_spans, other_road_dist_fn)
+	stats["bollards_clipped"] = _build_chevron_bollards(total_length_m, sample_fn, tunnel_spans, other_road_dist_fn)
 	return stats
 
 
@@ -138,11 +146,47 @@ func _has_nearby_barrier(px: float, pz: float, barrier_segs: PackedVector2Array,
 	return false
 
 
+func _point_encroaches_other_road(
+	px: float,
+	pz: float,
+	ref_dist_m: float,
+	ref_fwd: Vector3,
+	other_road_dist_fn: Callable,
+	min_clearance_m: float
+) -> bool:
+	if not other_road_dist_fn.is_valid():
+		return false
+	var d_other: float = float(other_road_dist_fn.call(px, pz, ref_dist_m, ref_fwd.x, ref_fwd.z))
+	return d_other < min_clearance_m
+
+
+func _barrier_span_encroaches_other_road(
+	a_in: Vector3,
+	b_in: Vector3,
+	a_out: Vector3,
+	b_out: Vector3,
+	ref_dist_m: float,
+	ref_fwd: Vector3,
+	other_road_dist_fn: Callable,
+	min_clearance_m: float
+) -> bool:
+	if not other_road_dist_fn.is_valid():
+		return false
+	var mid_in: Vector3 = (a_in + b_in) * 0.5
+	var mid_out: Vector3 = (a_out + b_out) * 0.5
+	var samples: Array[Vector3] = [a_in, b_in, mid_in, a_out, b_out, mid_out]
+	for p in samples:
+		if _point_encroaches_other_road(p.x, p.z, ref_dist_m, ref_fwd, other_road_dist_fn, min_clearance_m):
+			return true
+	return false
+
+
 func _build_walls_and_guardrails(
 	frames: Array[Dictionary],
 	terrain_fn: Callable,
 	barrier_segs: PackedVector2Array,
-	tunnel_spans: Array[Vector2]
+	tunnel_spans: Array[Vector2],
+	other_road_dist_fn: Callable
 ) -> Dictionary:
 	var stone_st := SurfaceTool.new()
 	stone_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -157,6 +201,8 @@ func _build_walls_and_guardrails(
 	var retaining_segs: int = 0
 	var guardrail_segs: int = 0
 	var open_segs: int = 0
+	var walls_clipped: int = 0
+	var min_non_adj_clearance_m: float = ROAD_HALF_W + BARRIER_CLEARANCE_MARGIN_M
 
 	var wall_course_a := Color("#9A8E7A")
 	var wall_course_b := Color("#857966")
@@ -236,35 +282,46 @@ func _build_walls_and_guardrails(
 			var lb0: Vector3 = b - miter_rb * w_off + Vector3(0.0, -w_sink, 0.0)
 			var la1: Vector3 = a - miter_ra * (w_off + w_thick) + Vector3(0.0, -w_sink, 0.0)
 			var lb1: Vector3 = b - miter_rb * (w_off + w_thick) + Vector3(0.0, -w_sink, 0.0)
-			var ca0: Vector3 = a - miter_ra * (w_off - 0.07) + Vector3(0.0, -w_sink, 0.0)
-			var cb0: Vector3 = b - miter_rb * (w_off - 0.07) + Vector3(0.0, -w_sink, 0.0)
-			var ca1: Vector3 = a - miter_ra * (w_off + w_thick + 0.07) + Vector3(0.0, -w_sink, 0.0)
-			var cb1: Vector3 = b - miter_rb * (w_off + w_thick + 0.07) + Vector3(0.0, -w_sink, 0.0)
-			_emit_coursed_wall_segment(stone_st, cap_st, la0, lb0, la1, lb1, ca0, cb0, ca1, cb1, -right, right, w_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
-			stone_quads += 1
-			retaining_segs += 1
-			seg_has_any = true
-			if dist_b >= next_pilaster_d_l:
-				var pil_pos: Vector3 = (la0 + lb0) * 0.5 + right * 0.06 + Vector3(0.0, w_sink + w_vis_h * 0.5 - 0.58, 0.0)
-				var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_vis_h + 1.44, 0.72))
-				pilaster_transforms.append(Transform3D(pil_basis, pil_pos))
-				next_pilaster_d_l = dist_b + 24.0
+			if _barrier_span_encroaches_other_road(la0, lb0, la1, lb1, seg_mid_dist, fwd, other_road_dist_fn, min_non_adj_clearance_m):
+				walls_clipped += 1
+			else:
+				var ca0: Vector3 = a - miter_ra * (w_off - 0.07) + Vector3(0.0, -w_sink, 0.0)
+				var cb0: Vector3 = b - miter_rb * (w_off - 0.07) + Vector3(0.0, -w_sink, 0.0)
+				var ca1: Vector3 = a - miter_ra * (w_off + w_thick + 0.07) + Vector3(0.0, -w_sink, 0.0)
+				var cb1: Vector3 = b - miter_rb * (w_off + w_thick + 0.07) + Vector3(0.0, -w_sink, 0.0)
+				_emit_coursed_wall_segment(stone_st, cap_st, la0, lb0, la1, lb1, ca0, cb0, ca1, cb1, -right, right, w_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
+				stone_quads += 1
+				retaining_segs += 1
+				seg_has_any = true
+				if dist_b >= next_pilaster_d_l:
+					var pil_pos: Vector3 = (la0 + lb0) * 0.5 + right * 0.06 + Vector3(0.0, w_sink + w_vis_h * 0.5 - 0.58, 0.0)
+					var pil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, w_vis_h + 1.44, 0.72))
+					pilaster_transforms.append(Transform3D(pil_basis, pil_pos))
+					next_pilaster_d_l = dist_b + 24.0
 		elif left_guardrail:
-			var emit_post: bool = dist_a >= next_post_d_l
-			var emit_pier: bool = dist_a >= next_pier_d_l
-			_emit_guardrail_side(
-				a, b, miter_ra, miter_rb, right, -1.0,
-				stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
-				emit_post, emit_pier,
-				wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
-			)
-			if emit_post:
-				next_post_d_l = dist_a + 5.0
-			if emit_pier:
-				next_pier_d_l = dist_a + 20.0
-			stone_quads += 1
-			guardrail_segs += 1
-			seg_has_any = true
+			var g_off_l: float = ROAD_HALF_W + GUARDRAIL_SHOULDER_BUFFER_M
+			var gl_a0: Vector3 = a - miter_ra * g_off_l
+			var gl_b0: Vector3 = b - miter_rb * g_off_l
+			var gl_a1: Vector3 = a - miter_ra * (g_off_l + 0.56)
+			var gl_b1: Vector3 = b - miter_rb * (g_off_l + 0.56)
+			if _barrier_span_encroaches_other_road(gl_a0, gl_b0, gl_a1, gl_b1, seg_mid_dist, fwd, other_road_dist_fn, min_non_adj_clearance_m):
+				walls_clipped += 1
+			else:
+				var emit_post: bool = dist_a >= next_post_d_l
+				var emit_pier: bool = dist_a >= next_pier_d_l
+				_emit_guardrail_side(
+					a, b, miter_ra, miter_rb, right, -1.0,
+					stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
+					emit_post, emit_pier,
+					wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
+				)
+				if emit_post:
+					next_post_d_l = dist_a + 5.0
+				if emit_pier:
+					next_pier_d_l = dist_a + 20.0
+				stone_quads += 1
+				guardrail_segs += 1
+				seg_has_any = true
 
 		# Right flank: continuous mitered retaining wall or curb + timber guardrail.
 		if right_cut_wall:
@@ -277,35 +334,46 @@ func _build_walls_and_guardrails(
 			var rb_w0: Vector3 = b + miter_rb * rw_off + Vector3(0.0, -rw_sink, 0.0)
 			var ra_w1: Vector3 = a + miter_ra * (rw_off + rw_thick) + Vector3(0.0, -rw_sink, 0.0)
 			var rb_w1: Vector3 = b + miter_rb * (rw_off + rw_thick) + Vector3(0.0, -rw_sink, 0.0)
-			var rca0: Vector3 = a + miter_ra * (rw_off - 0.07) + Vector3(0.0, -rw_sink, 0.0)
-			var rcb0: Vector3 = b + miter_rb * (rw_off - 0.07) + Vector3(0.0, -rw_sink, 0.0)
-			var rca1: Vector3 = a + miter_ra * (rw_off + rw_thick + 0.07) + Vector3(0.0, -rw_sink, 0.0)
-			var rcb1: Vector3 = b + miter_rb * (rw_off + rw_thick + 0.07) + Vector3(0.0, -rw_sink, 0.0)
-			_emit_coursed_wall_segment(stone_st, cap_st, ra_w0, rb_w0, ra_w1, rb_w1, rca0, rcb0, rca1, rcb1, right, -right, rw_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
-			stone_quads += 1
-			retaining_segs += 1
-			seg_has_any = true
-			if dist_b >= next_pilaster_d_r:
-				var rpil_pos: Vector3 = (ra_w0 + rb_w0) * 0.5 - right * 0.06 + Vector3(0.0, rw_sink + rw_vis_h * 0.5 - 0.58, 0.0)
-				var rpil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, rw_vis_h + 1.44, 0.72))
-				pilaster_transforms.append(Transform3D(rpil_basis, rpil_pos))
-				next_pilaster_d_r = dist_b + 24.0
+			if _barrier_span_encroaches_other_road(ra_w0, rb_w0, ra_w1, rb_w1, seg_mid_dist, fwd, other_road_dist_fn, min_non_adj_clearance_m):
+				walls_clipped += 1
+			else:
+				var rca0: Vector3 = a + miter_ra * (rw_off - 0.07) + Vector3(0.0, -rw_sink, 0.0)
+				var rcb0: Vector3 = b + miter_rb * (rw_off - 0.07) + Vector3(0.0, -rw_sink, 0.0)
+				var rca1: Vector3 = a + miter_ra * (rw_off + rw_thick + 0.07) + Vector3(0.0, -rw_sink, 0.0)
+				var rcb1: Vector3 = b + miter_rb * (rw_off + rw_thick + 0.07) + Vector3(0.0, -rw_sink, 0.0)
+				_emit_coursed_wall_segment(stone_st, cap_st, ra_w0, rb_w0, ra_w1, rb_w1, rca0, rcb0, rca1, rcb1, right, -right, rw_h, low_c, high_c, wall_shadow, mortar_dark, cap_col)
+				stone_quads += 1
+				retaining_segs += 1
+				seg_has_any = true
+				if dist_b >= next_pilaster_d_r:
+					var rpil_pos: Vector3 = (ra_w0 + rb_w0) * 0.5 - right * 0.06 + Vector3(0.0, rw_sink + rw_vis_h * 0.5 - 0.58, 0.0)
+					var rpil_basis: Basis = rail_basis * Basis.from_scale(Vector3(0.46, rw_vis_h + 1.44, 0.72))
+					pilaster_transforms.append(Transform3D(rpil_basis, rpil_pos))
+					next_pilaster_d_r = dist_b + 24.0
 		elif right_guardrail:
-			var emit_rpost: bool = dist_a >= next_post_d_r
-			var emit_rpier: bool = dist_a >= next_pier_d_r
-			_emit_guardrail_side(
-				a, b, miter_ra, miter_rb, right, 1.0,
-				stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
-				emit_rpost, emit_rpier,
-				wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
-			)
-			if emit_rpost:
-				next_post_d_r = dist_a + 5.0
-			if emit_rpier:
-				next_pier_d_r = dist_a + 20.0
-			stone_quads += 1
-			guardrail_segs += 1
-			seg_has_any = true
+			var g_off_r: float = ROAD_HALF_W + GUARDRAIL_SHOULDER_BUFFER_M
+			var gr_a0: Vector3 = a + miter_ra * g_off_r
+			var gr_b0: Vector3 = b + miter_rb * g_off_r
+			var gr_a1: Vector3 = a + miter_ra * (g_off_r + 0.56)
+			var gr_b1: Vector3 = b + miter_rb * (g_off_r + 0.56)
+			if _barrier_span_encroaches_other_road(gr_a0, gr_b0, gr_a1, gr_b1, seg_mid_dist, fwd, other_road_dist_fn, min_non_adj_clearance_m):
+				walls_clipped += 1
+			else:
+				var emit_rpost: bool = dist_a >= next_post_d_r
+				var emit_rpier: bool = dist_a >= next_pier_d_r
+				_emit_guardrail_side(
+					a, b, miter_ra, miter_rb, right, 1.0,
+					stone_st, cap_st, rail_transforms, lower_rail_transforms, post_transforms, pier_transforms,
+					emit_rpost, emit_rpier,
+					wall_course_b, wall_course_a, wall_shadow, mortar_dark, cap_col
+				)
+				if emit_rpost:
+					next_post_d_r = dist_a + 5.0
+				if emit_rpier:
+					next_pier_d_r = dist_a + 20.0
+				stone_quads += 1
+				guardrail_segs += 1
+				seg_has_any = true
 
 		if not seg_has_any:
 			open_segs += 1
@@ -359,6 +427,8 @@ func _build_walls_and_guardrails(
 		"retaining_segs": retaining_segs,
 		"guardrail_segs": guardrail_segs,
 		"open_segs": open_segs,
+		"walls_clipped": walls_clipped,
+		"bollards_clipped": 0,
 	}
 
 
@@ -469,13 +539,16 @@ func _emit_coursed_wall_segment(
 func _build_chevron_bollards(
 	total_length_m: float,
 	sample_fn: Callable,
-	tunnel_spans: Array[Vector2]
-) -> void:
+	tunnel_spans: Array[Vector2],
+	other_road_dist_fn: Callable
+) -> int:
 	if total_length_m < 20.0:
-		return
+		return 0
 	var pillar_xf: Array[Transform3D] = []
 	var band_xf: Array[Transform3D] = []
 	var cap_xf: Array[Transform3D] = []
+	var clipped: int = 0
+	var min_bollard_clearance_m: float = ROAD_HALF_W + 1.0
 
 	var d: float = 16.0
 	while d < total_length_m - 6.0:
@@ -504,6 +577,9 @@ func _build_chevron_bollards(
 		var b := Basis(right, Vector3.UP, -fwd)
 		for side in sides:
 			var base: Vector3 = pos + right * (side * (ROAD_HALF_W + BOLLARD_OUTER_OFFSET_M))
+			if _point_encroaches_other_road(base.x, base.z, d, fwd, other_road_dist_fn, min_bollard_clearance_m):
+				clipped += 1
+				continue
 			pillar_xf.append(Transform3D(b, base + Vector3(0.0, 0.44, 0.0)))
 			band_xf.append(Transform3D(b, base + Vector3(0.0, 0.72, 0.0)))
 			cap_xf.append(Transform3D(b, base + Vector3(0.0, 0.97, 0.0)))
@@ -511,7 +587,7 @@ func _build_chevron_bollards(
 		d += BOLLARD_CORNER_INTERVAL if is_corner else BOLLARD_STRAIGHT_INTERVAL
 
 	if pillar_xf.is_empty():
-		return
+		return clipped
 
 	var body_mesh := BoxMesh.new()
 	body_mesh.size = Vector3(0.20, 1.06, 0.14)
@@ -539,6 +615,7 @@ func _build_chevron_bollards(
 	cap_mat.albedo_color = Color("#24303C")
 	cap_mat.roughness = 0.48
 	add_child(_make_multimesh("BollardCaps", cap_mesh, cap_mat, cap_xf))
+	return clipped
 
 
 func _make_multimesh(node_name: String, mesh: Mesh, mat: Material, transforms: Array[Transform3D]) -> MultiMeshInstance3D:

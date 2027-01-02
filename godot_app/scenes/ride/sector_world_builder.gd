@@ -37,6 +37,7 @@ func build(
 		"cull_size": 0,
 		"cull_terrain": 0,
 		"barriers": 0,
+		"barriers_culled": 0,
 	}
 	if sector_world.is_empty():
 		return stats
@@ -58,7 +59,15 @@ func build(
 
 	var barriers_var: Variant = sector_world.get("barriers", [])
 	if barriers_var is Array and not (barriers_var as Array).is_empty():
-		stats["barriers"] = _build_barriers(barriers_var as Array, terrain_fn, plugin_resolver)
+		var bar_stats: Dictionary = _build_barriers(
+			barriers_var as Array,
+			terrain_fn,
+			plugin_resolver,
+			road_dist_fn,
+			road_half_width_m
+		)
+		stats["barriers"] = int(bar_stats["kept"])
+		stats["barriers_culled"] = int(bar_stats["culled"])
 
 	return stats
 
@@ -261,11 +270,31 @@ func _build_buildings(
 	return result
 
 
+func _segment_crowds_road(
+	a2: Vector2,
+	b2: Vector2,
+	road_dist_fn: Callable,
+	min_clearance_m: float
+) -> bool:
+	if not road_dist_fn.is_valid():
+		return false
+	var seg_len: float = a2.distance_to(b2)
+	var steps: int = maxi(2, int(ceil(seg_len / 4.0)))
+	for s in range(steps + 1):
+		var t: float = float(s) / float(steps)
+		var p: Vector2 = a2.lerp(b2, t)
+		if float(road_dist_fn.call(p.x, p.y)) < min_clearance_m:
+			return true
+	return false
+
+
 func _build_barriers(
 	barriers: Array,
 	terrain_fn: Callable,
-	plugin_resolver: MallorcaPluginResolver
-) -> int:
+	plugin_resolver: MallorcaPluginResolver,
+	road_dist_fn: Callable,
+	road_clearance_m: float
+) -> Dictionary:
 	var stone_st := SurfaceTool.new()
 	stone_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -273,6 +302,7 @@ func _build_barriers(
 	var col_dark := Color("#786D5C")
 	var col_cap := Color("#C2B7A2")
 	var segs: int = 0
+	var culled: int = 0
 
 	for item in barriers:
 		if not (item is Dictionary):
@@ -285,12 +315,16 @@ func _build_barriers(
 		var pts: Array = pts_var as Array
 		var half_t: float = 0.42 if kind == "retaining_wall" else 0.30
 		var wall_h: float = 1.65 if kind == "retaining_wall" else 1.18
+		var min_bar_clearance: float = road_clearance_m + half_t + 0.50
 
 		for i in range(pts.size() - 1):
 			var a2: Vector2 = _to_vec2(pts[i])
 			var b2: Vector2 = _to_vec2(pts[i + 1])
 			var dir2: Vector2 = b2 - a2
 			if dir2.length_squared() < 0.04:
+				continue
+			if _segment_crowds_road(a2, b2, road_dist_fn, min_bar_clearance):
+				culled += 1
 				continue
 			var n2: Vector2 = Vector2(-dir2.y, dir2.x).normalized()
 			var side_vec := Vector3(n2.x * half_t, 0.0, n2.y * half_t)
@@ -315,7 +349,7 @@ func _build_barriers(
 			segs += 1
 
 	if segs == 0:
-		return 0
+		return {"kept": 0, "culled": culled}
 
 	var stone_mat: Material = null
 	if plugin_resolver != null:
@@ -334,7 +368,7 @@ func _build_barriers(
 	mi.mesh = stone_st.commit()
 	mi.material_override = stone_mat
 	add_child(mi)
-	return segs
+	return {"kept": segs, "culled": culled}
 
 
 func _clean_polygon(raw: Array) -> PackedVector2Array:
