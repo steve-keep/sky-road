@@ -11,7 +11,7 @@ use std::io::Write;
 pub const TERRAIN_MAGIC: [u8; 4] = *b"SRHT";
 pub const TERRAIN_VERSION: u32 = 1;
 /// Recess under the road ribbon so carved terrain never z-fights or pokes through asphalt.
-pub const ROAD_RECESS_M: f64 = 0.38;
+pub const ROAD_RECESS_M: f64 = 0.35;
 /// Nominal sea-level water datum used by SRHT intersection diagnostics (meters).
 pub const WATER_PLANE_Y_M: f64 = 0.0;
 /// Minimum elevation floor for carved inland roadbed/shoulder vertices when road_y >= 0.45 m.
@@ -34,9 +34,9 @@ pub struct TerrainConfig {
     pub buffer_m: f64,
     /// Grid vertex spacing (meters).
     pub cell_size_m: f64,
-    /// Half-width of the flattened roadbed (`3.5 m` = `7.0 m` road width).
+    /// Half-width of the flattened roadbed (`5.0 m` = `10.0 m` road width).
     pub road_half_width_m: f64,
-    /// Smoothstep shoulder blend zone width outside the carved bench edge (`6.5 m`).
+    /// Smoothstep shoulder blend zone width outside the carved bench edge (`5.0 m`).
     pub shoulder_blend_m: f64,
 }
 
@@ -44,10 +44,10 @@ impl Default for TerrainConfig {
     fn default() -> Self {
         Self {
             buffer_m: 150.0,
-            // 6.0 m resolves the narrow coastal ledge between road and sea while staying Mobile-safe.
-            cell_size_m: 6.0,
-            road_half_width_m: 3.5,
-            shoulder_blend_m: 6.5,
+            // 5.0 m resolves steep mountain switchbacks cleanly while staying Mobile-safe.
+            cell_size_m: 5.0,
+            road_half_width_m: 5.0,
+            shoulder_blend_m: 5.0,
         }
     }
 }
@@ -694,13 +694,13 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 20.0,
             cell_size_m: 5.0,
-            road_half_width_m: 3.5,
-            shoulder_blend_m: 4.0,
+            road_half_width_m: 5.0,
+            shoulder_blend_m: 5.0,
         };
         let grid = build_carved_terrain(&spline, &proj, &dem, &cfg).expect("terrain built");
         assert!(grid.width >= 10 && grid.height >= 8);
 
-        // Vertex on the road centerline (x=0, z=0 -> col=4, row=4) must be carved to 12.0 - 0.08.
+        // Vertex on the road centerline (x=0, z=0 -> col=4, row=4) must be carved to 12.0 - 0.35.
         let center_h = grid.heights[4 * grid.width as usize + 4];
         assert!((center_h - (12.0 - ROAD_RECESS_M as f32)).abs() < 0.02);
 
@@ -718,8 +718,8 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 20.0,
             cell_size_m: 10.0,
-            road_half_width_m: 3.5,
-            shoulder_blend_m: 4.0,
+            road_half_width_m: 5.0,
+            shoulder_blend_m: 5.0,
         };
         // 5x5 grid: row 0 = sea level (0m), row 2 = road flat (10m), row 4 = steep cliff (35m).
         let mut heights = Vec::with_capacity(25);
@@ -802,8 +802,8 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 20.0,
             cell_size_m: 10.0,
-            road_half_width_m: 3.5,
-            shoulder_blend_m: 4.5,
+            road_half_width_m: 5.0,
+            shoulder_blend_m: 5.0,
         };
         // Spline runs north along -Z so -X is inland (left) and +X is coastal (right).
         let spline = vec![
@@ -887,9 +887,9 @@ mod tests {
             .collect();
         let cfg = TerrainConfig {
             buffer_m: 40.0,
-            cell_size_m: 10.0,
-            road_half_width_m: 3.5,
-            shoulder_blend_m: 6.5,
+            cell_size_m: 5.0,
+            road_half_width_m: 5.0,
+            shoulder_blend_m: 5.0,
         };
         let grid = build_carved_terrain(&spline, &proj, &dem, &cfg).expect("switchback grid");
         let w = grid.width as usize;
@@ -910,7 +910,7 @@ mod tests {
                 }
             }
         }
-        // Bilinearly sampled terrain across every lane offset [-3.5m .. +3.5m] stays below road_y.
+        // Bilinearly sampled terrain across every lane offset [-5.0m .. +5.0m] stays below road_y.
         for pair in spline.windows(2) {
             let a = pair[0];
             let b = pair[1];
@@ -923,7 +923,7 @@ mod tests {
                 let cx = a.x + dx * frac;
                 let cy = a.y + (b.y - a.y) * frac;
                 let cz = a.z + dz * frac;
-                for lat in [-3.5, -1.75, 0.0, 1.75, 3.5] {
+                for lat in [-5.0, -2.5, 0.0, 2.5, 5.0] {
                     let sx = cx + rx * lat;
                     let sz = cz + rz * lat;
                     if let Some(ty) = sample_grid_bilinear(&grid, sx, sz) {

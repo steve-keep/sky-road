@@ -13,8 +13,8 @@ uniform vec4 edge_line_color : source_color = vec4(0.865, 0.855, 0.815, 1.0);
 uniform vec4 center_line_color : source_color = vec4(0.905, 0.720, 0.335, 1.0);
 
 group_uniforms Geometry;
-uniform float road_half_width_m : hint_range(2.0, 6.0) = 3.5;
-uniform float ribbon_half_width_m : hint_range(2.5, 7.0) = 4.05;
+uniform float road_half_width_m : hint_range(2.0, 8.0) = 5.0;
+uniform float ribbon_half_width_m : hint_range(2.5, 9.0) = 5.55;
 uniform float shoulder_blend_width : hint_range(0.02, 0.20) = 0.085;
 uniform float edge_line_width_m : hint_range(0.08, 0.30) = 0.16;
 uniform float center_line_width_m : hint_range(0.08, 0.30) = 0.18;
@@ -74,10 +74,10 @@ void fragment() {
 	float grit = (n_fine - 0.5) * 0.65 + (n_macro - 0.5) * 0.55;
 	asphalt *= (1.0 + grit * grain_strength);
 
-	// Twin worn tire tracks in each lane (+/-1.35 m and +/-2.35 m from centerline).
-	float track_d1 = abs(abs_lat_m - 1.35);
-	float track_d2 = abs(abs_lat_m - 2.35);
-	float wear_band = exp(-track_d1 * track_d1 * 7.0) + exp(-track_d2 * track_d2 * 6.5) * 0.72;
+	// Twin worn tire tracks in each lane scaled proportionally to road_half_width_m.
+	float track_d1 = abs(abs_lat_m - road_half_width_m * 0.36);
+	float track_d2 = abs(abs_lat_m - road_half_width_m * 0.66);
+	float wear_band = exp(-track_d1 * track_d1 * 5.2) + exp(-track_d2 * track_d2 * 4.8) * 0.72;
 	wear_band = clamp(wear_band * (0.72 + n_streak * 0.45), 0.0, 1.0);
 	asphalt *= (1.0 - wear_band * wear_strength * 0.45);
 

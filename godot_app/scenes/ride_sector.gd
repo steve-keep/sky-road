@@ -5,9 +5,10 @@ extends Node3D
 # kit, GPU-instanced foliage scatter, hero landmarks, stylized cyclist rig, glassmorphic HUD,
 # and a real staged loading screen that holds frame 0 until assets & shaders are ready.
 
-const ROAD_WIDTH_M: float = 7.0
+const ROAD_WIDTH_M: float = 10.0
 const ROAD_HALF_W: float = ROAD_WIDTH_M * 0.5
 const RIBBON_HALF_W: float = ROAD_HALF_W + 0.55
+const MITER_CLAMP: float = 1.65
 # Keep ocean surface & wave crests strictly below y=0.0 so shallow water never pokes into coastal berms.
 const OCEAN_LEVEL_Y: float = -0.18
 const DEFAULT_SPEED_KMH: float = 28.0
@@ -44,6 +45,7 @@ var _terrain_mask_tex: ImageTexture = null
 var _terrain_bounds: Dictionary = {}
 var _sector_world: Dictionary = {}
 var _tunnel_spans: Array[Vector2] = []
+var _mitered_road_frames: Array[Dictionary] = []
 var _plugin_resolver: MallorcaPluginResolver = null
 var _spline_status: String = "fallback"
 var _srht_status: String = "fallback"
@@ -864,14 +866,14 @@ func _build_terrain_mesh() -> void:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var quads: int = 0
 		# Inner terrain vertices sit strictly below the road deck and shoulder apron (y = -0.55 m)
-		# out to ±4.45 m so zero terrain ever pokes through or z-fights along curves.
+		# out to ±5.95 m so zero terrain ever pokes through or z-fights along curves.
 		var left_offsets: Array[float] = [
-			-(ROAD_HALF_W - 1.3), -(ROAD_HALF_W + 0.95), -6.2, -9.2, -13.0, -18.0,
-			-24.5, -33.0, -44.0, -58.0, -76.0, -96.0
+			-(ROAD_HALF_W - 1.5), -(ROAD_HALF_W + 0.95), -8.0, -11.0, -14.8, -19.5,
+			-26.0, -34.5, -45.5, -59.5, -77.5, -97.5
 		]
 		var right_offsets: Array[float] = [
-			ROAD_HALF_W - 1.3, ROAD_HALF_W + 0.95, 6.4, 9.2, 13.0, 18.0,
-			24.5, 33.0, 44.0, 58.0, 82.0
+			ROAD_HALF_W - 1.5, ROAD_HALF_W + 0.95, 8.2, 11.0, 14.8, 19.5,
+			26.0, 34.5, 45.5, 59.5, 83.5
 		]
 		for i in range(_waypoints.size() - 1):
 			var a: Vector3 = _wp_pos(_waypoints[i])
@@ -1083,7 +1085,9 @@ func _build_presentation_road_samples() -> Array[Dictionary]:
 			d_prev.y = 0.0
 			if d_prev.length_squared() > 1e-4:
 				var turn_dot: float = d_prev.normalized().dot(d_next.normalized())
-				if turn_dot < 0.985:
+				if turn_dot < 0.965:
+					sub_steps = 4
+				elif turn_dot < 0.985:
 					sub_steps = 3
 				elif turn_dot < 0.996:
 					sub_steps = 2
@@ -1096,86 +1100,120 @@ func _build_presentation_road_samples() -> Array[Dictionary]:
 	return samples
 
 
+func _build_mitered_road_frames(samples: Array[Dictionary]) -> Array[Dictionary]:
+	var n: int = samples.size()
+	var frames: Array[Dictionary] = []
+	if n < 2:
+		return frames
+
+	var seg_fwds: Array[Vector3] = []
+	var seg_rights: Array[Vector3] = []
+	seg_fwds.resize(n - 1)
+	seg_rights.resize(n - 1)
+	var last_fwd: Vector3 = Vector3.FORWARD
+	for i in range(n - 1):
+		var a: Vector3 = samples[i]["pos"]
+		var b: Vector3 = samples[i + 1]["pos"]
+		var d: Vector3 = b - a
+		d.y = 0.0
+		var fwd: Vector3 = d.normalized() if d.length_squared() > 1e-6 else last_fwd
+		last_fwd = fwd
+		seg_fwds[i] = fwd
+		seg_rights[i] = fwd.cross(Vector3.UP).normalized()
+
+	for i in range(n):
+		var p: Vector3 = samples[i]["pos"]
+		var dist_m: float = float(samples[i]["dist"])
+		var f_prev: Vector3 = seg_fwds[maxi(0, i - 1)]
+		var f_next: Vector3 = seg_fwds[mini(n - 2, i)]
+		var r_prev: Vector3 = seg_rights[maxi(0, i - 1)]
+		var r_next: Vector3 = seg_rights[mini(n - 2, i)]
+		var f_avg: Vector3 = f_prev + f_next
+		f_avg.y = 0.0
+		var fwd: Vector3 = f_avg.normalized() if f_avg.length_squared() > 1e-6 else f_next
+		var r_avg: Vector3 = r_prev + r_next
+		r_avg.y = 0.0
+		var right_miter: Vector3 = r_avg.normalized() if r_avg.length_squared() > 1e-6 else r_next
+		var denom: float = maxf(right_miter.dot(r_next), 1.0 / MITER_CLAMP)
+		var miter_scale: float = clampf(1.0 / denom, 1.0, MITER_CLAMP)
+		frames.append({
+			"pos": p,
+			"dist": dist_m,
+			"fwd": fwd,
+			"right_miter": right_miter,
+			"miter_scale": miter_scale,
+		})
+	return frames
+
+
 func _build_road_ribbon() -> void:
 	var samples: Array[Dictionary] = _build_presentation_road_samples()
-	if samples.size() < 2:
+	_mitered_road_frames = _build_mitered_road_frames(samples)
+	var n: int = _mitered_road_frames.size()
+	if n < 2:
 		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var shoulder_st := SurfaceTool.new()
-	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var gravel_top := Color("#AB9C82")
-	var gravel_outer := Color("#887C68")
-	var skirt_dark := Color("#655B4C")
-	var asphalt_vcol := Color.WHITE
+	# Indexed ArrayMesh shares exact left/right mitered vertices between adjacent quads
+	# for watertight corners, zero inside-pinch cracks, continuous UVs, and smooth normals.
+	var road_verts := PackedVector3Array()
+	road_verts.resize(n * 2)
+	var road_uvs := PackedVector2Array()
+	road_uvs.resize(n * 2)
+	var road_normals := PackedVector3Array()
+	road_normals.resize(n * 2)
+	var road_indices := PackedInt32Array()
+	road_indices.resize((n - 1) * 6)
 
-	for i in range(samples.size() - 1):
-		var sa: Dictionary = samples[i]
-		var sb: Dictionary = samples[i + 1]
-		var a: Vector3 = sa["pos"]
-		var b: Vector3 = sb["pos"]
-		var dist_a: float = float(sa["dist"])
-		var dist_b: float = float(sb["dist"])
-		var fwd: Vector3 = b - a
-		fwd.y = 0.0
-		if fwd.length_squared() < 1e-6:
-			continue
-		fwd = fwd.normalized()
-		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	for i in range(n):
+		var frame: Dictionary = _mitered_road_frames[i]
+		var p: Vector3 = frame["pos"]
+		var dist_m: float = float(frame["dist"])
+		var miter_r: Vector3 = (frame["right_miter"] as Vector3) * float(frame["miter_scale"])
+		var p_left: Vector3 = p - miter_r * RIBBON_HALF_W
+		var p_right: Vector3 = p + miter_r * RIBBON_HALF_W
+		road_verts[i * 2] = p_left
+		road_verts[i * 2 + 1] = p_right
+		road_uvs[i * 2] = Vector2(0.0, dist_m)
+		road_uvs[i * 2 + 1] = Vector2(1.0, dist_m)
 
-		# Single continuous road ribbon with UV.x across [0..1] and UV.y = cumulative meters.
-		_emit_road_quad(
-			st,
-			a - right * RIBBON_HALF_W,
-			a + right * RIBBON_HALF_W,
-			b - right * RIBBON_HALF_W,
-			b + right * RIBBON_HALF_W,
-			0.0, 1.0,
-			dist_a, dist_b,
-			asphalt_vcol
-		)
+		var p_prev: Vector3 = _mitered_road_frames[maxi(0, i - 1)]["pos"]
+		var p_next: Vector3 = _mitered_road_frames[mini(n - 1, i + 1)]["pos"]
+		var t3: Vector3 = p_next - p_prev
+		var r_dir: Vector3 = (frame["right_miter"] as Vector3)
+		var smooth_n: Vector3 = r_dir.cross(t3)
+		if smooth_n.length_squared() < 1e-6:
+			smooth_n = Vector3.UP
+		else:
+			smooth_n = smooth_n.normalized()
+			if smooth_n.y < 0.0:
+				smooth_n = -smooth_n
+		road_normals[i * 2] = smooth_n
+		road_normals[i * 2 + 1] = smooth_n
 
-		# Continuous shoulder apron + deep dynamic downward skirts anchored well below coarse DEM cells
-		# (-6.0 m minimum or terrain_h - 2.0 m) so terrain/sky never peek beneath road flanks.
-		var under_off: float = ROAD_HALF_W + 0.15
-		var edge_off: float = RIBBON_HALF_W + 0.03
-		var mid_off: float = ROAD_HALF_W + 1.45
-		var out_off: float = ROAD_HALF_W + 3.20
-		var y_under := Vector3(0.0, -0.045, 0.0)
-		var y_edge := Vector3(0.0, -0.02, 0.0)
-		var y_mid := Vector3(0.0, -0.10, 0.0)
-		var y_out := Vector3(0.0, -0.68, 0.0)
-		var la_t: float = _sample_terrain_height_near(a.x - right.x * out_off, a.z - right.z * out_off, dist_a)
-		var ra_t: float = _sample_terrain_height_near(a.x + right.x * out_off, a.z + right.z * out_off, dist_a)
-		var lb_t: float = _sample_terrain_height_near(b.x - right.x * out_off, b.z - right.z * out_off, dist_b)
-		var rb_t: float = _sample_terrain_height_near(b.x + right.x * out_off, b.z + right.z * out_off, dist_b)
-		var la_drop_y: float = minf(a.y - 6.0, la_t - 2.0) if la_t > -9000.0 else (a.y - 6.0)
-		var lb_drop_y: float = minf(b.y - 6.0, lb_t - 2.0) if lb_t > -9000.0 else (b.y - 6.0)
-		var ra_drop_y: float = minf(a.y - 6.0, ra_t - 2.0) if ra_t > -9000.0 else (a.y - 6.0)
-		var rb_drop_y: float = minf(b.y - 6.0, rb_t - 2.0) if rb_t > -9000.0 else (b.y - 6.0)
-		var a_l_edge_bot := Vector3(a.x - right.x * edge_off, la_drop_y, a.z - right.z * edge_off)
-		var b_l_edge_bot := Vector3(b.x - right.x * edge_off, lb_drop_y, b.z - right.z * edge_off)
-		var a_l_out_bot := Vector3(a.x - right.x * out_off, la_drop_y, a.z - right.z * out_off)
-		var b_l_out_bot := Vector3(b.x - right.x * out_off, lb_drop_y, b.z - right.z * out_off)
-		var a_r_edge_bot := Vector3(a.x + right.x * edge_off, ra_drop_y, a.z + right.z * edge_off)
-		var b_r_edge_bot := Vector3(b.x + right.x * edge_off, rb_drop_y, b.z + right.z * edge_off)
-		var a_r_out_bot := Vector3(a.x + right.x * out_off, ra_drop_y, a.z + right.z * out_off)
-		var b_r_out_bot := Vector3(b.x + right.x * out_off, rb_drop_y, b.z + right.z * out_off)
-		# Left inland apron + deep downward skirt (outward normal points -right)
-		_emit_colored_quad(shoulder_st, a - right * edge_off + y_edge, a - right * under_off + y_under, b - right * edge_off + y_edge, b - right * under_off + y_under, gravel_top)
-		_emit_colored_quad(shoulder_st, a - right * mid_off + y_mid, a - right * edge_off + y_edge, b - right * mid_off + y_mid, b - right * edge_off + y_edge, gravel_top)
-		_emit_colored_quad(shoulder_st, a - right * out_off + y_out, a - right * mid_off + y_mid, b - right * out_off + y_out, b - right * mid_off + y_mid, gravel_outer)
-		_emit_colored_quad_oriented(shoulder_st, a_l_edge_bot, b_l_edge_bot, a - right * edge_off + y_edge, b - right * edge_off + y_edge, -right, skirt_dark)
-		_emit_colored_quad_oriented(shoulder_st, a_l_out_bot, b_l_out_bot, a - right * out_off + y_out, b - right * out_off + y_out, -right, skirt_dark)
-		# Right coastal apron + deep downward skirt (outward normal points +right)
-		_emit_colored_quad(shoulder_st, a + right * under_off + y_under, a + right * edge_off + y_edge, b + right * under_off + y_under, b + right * edge_off + y_edge, gravel_top)
-		_emit_colored_quad(shoulder_st, a + right * edge_off + y_edge, a + right * mid_off + y_mid, b + right * edge_off + y_edge, b + right * mid_off + y_mid, gravel_top)
-		_emit_colored_quad(shoulder_st, a + right * mid_off + y_mid, a + right * out_off + y_out, b + right * mid_off + y_mid, b + right * out_off + y_out, gravel_outer)
-		_emit_colored_quad_oriented(shoulder_st, a_r_edge_bot, b_r_edge_bot, a + right * edge_off + y_edge, b + right * edge_off + y_edge, right, skirt_dark)
-		_emit_colored_quad_oriented(shoulder_st, a_r_out_bot, b_r_out_bot, a + right * out_off + y_out, b + right * out_off + y_out, right, skirt_dark)
+	var k: int = 0
+	for i in range(n - 1):
+		var l0: int = i * 2
+		var r0: int = l0 + 1
+		var l1: int = l0 + 2
+		var r1: int = l0 + 3
+		# Clockwise front-face winding yields +Y outward normals matching road_normals.
+		road_indices[k] = l0
+		road_indices[k + 1] = l1
+		road_indices[k + 2] = r1
+		road_indices[k + 3] = l0
+		road_indices[k + 4] = r1
+		road_indices[k + 5] = r0
+		k += 6
 
-	st.generate_normals()
+	var road_arrays: Array = []
+	road_arrays.resize(Mesh.ARRAY_MAX)
+	road_arrays[Mesh.ARRAY_VERTEX] = road_verts
+	road_arrays[Mesh.ARRAY_NORMAL] = road_normals
+	road_arrays[Mesh.ARRAY_TEX_UV] = road_uvs
+	road_arrays[Mesh.ARRAY_INDEX] = road_indices
+	var road_mesh := ArrayMesh.new()
+	road_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, road_arrays)
+
 	var mat := ShaderMaterial.new()
 	mat.shader = _road_shader if _road_shader != null else preload(ROAD_SHADER_PATH)
 	if mat.shader != null and mat.shader.resource_path.ends_with("road_surface.gdshader"):
@@ -1183,9 +1221,91 @@ func _build_road_ribbon() -> void:
 		mat.set_shader_parameter("ribbon_half_width_m", RIBBON_HALF_W)
 	var road := MeshInstance3D.new()
 	road.name = "RoadRibbon"
-	road.mesh = st.commit()
+	road.mesh = road_mesh
 	road.material_override = mat
 	add_child(road)
+
+	# Shoulders & deep dynamic skirts share the exact same clamped mitered vertex frames.
+	var shoulder_st := SurfaceTool.new()
+	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gravel_top := Color("#AB9C82")
+	var gravel_outer := Color("#887C68")
+	var skirt_dark := Color("#655B4C")
+	var under_off: float = ROAD_HALF_W + 0.15
+	var edge_off: float = RIBBON_HALF_W + 0.03
+	var mid_off: float = ROAD_HALF_W + 1.45
+	var out_off: float = ROAD_HALF_W + 3.20
+	var y_under := Vector3(0.0, -0.045, 0.0)
+	var y_edge := Vector3(0.0, -0.02, 0.0)
+	var y_mid := Vector3(0.0, -0.10, 0.0)
+	var y_out := Vector3(0.0, -0.68, 0.0)
+
+	for i in range(n - 1):
+		var fa: Dictionary = _mitered_road_frames[i]
+		var fb: Dictionary = _mitered_road_frames[i + 1]
+		var a: Vector3 = fa["pos"]
+		var b: Vector3 = fb["pos"]
+		var dist_a: float = float(fa["dist"])
+		var dist_b: float = float(fb["dist"])
+		var miter_ra: Vector3 = (fa["right_miter"] as Vector3) * float(fa["miter_scale"])
+		var miter_rb: Vector3 = (fb["right_miter"] as Vector3) * float(fb["miter_scale"])
+		var seg_fwd: Vector3 = b - a
+		seg_fwd.y = 0.0
+		if seg_fwd.length_squared() < 1e-6:
+			continue
+		var right: Vector3 = seg_fwd.normalized().cross(Vector3.UP).normalized()
+
+		var la_out_pt: Vector3 = a - miter_ra * out_off
+		var lb_out_pt: Vector3 = b - miter_rb * out_off
+		var ra_out_pt: Vector3 = a + miter_ra * out_off
+		var rb_out_pt: Vector3 = b + miter_rb * out_off
+		var la_t: float = _sample_terrain_height_near(la_out_pt.x, la_out_pt.z, dist_a)
+		var lb_t: float = _sample_terrain_height_near(lb_out_pt.x, lb_out_pt.z, dist_b)
+		var ra_t: float = _sample_terrain_height_near(ra_out_pt.x, ra_out_pt.z, dist_a)
+		var rb_t: float = _sample_terrain_height_near(rb_out_pt.x, rb_out_pt.z, dist_b)
+		var la_drop_y: float = minf(a.y - 6.0, la_t - 2.0) if la_t > -9000.0 else (a.y - 6.0)
+		var lb_drop_y: float = minf(b.y - 6.0, lb_t - 2.0) if lb_t > -9000.0 else (b.y - 6.0)
+		var ra_drop_y: float = minf(a.y - 6.0, ra_t - 2.0) if ra_t > -9000.0 else (a.y - 6.0)
+		var rb_drop_y: float = minf(b.y - 6.0, rb_t - 2.0) if rb_t > -9000.0 else (b.y - 6.0)
+
+		var a_l_under: Vector3 = a - miter_ra * under_off + y_under
+		var b_l_under: Vector3 = b - miter_rb * under_off + y_under
+		var a_l_edge: Vector3 = a - miter_ra * edge_off + y_edge
+		var b_l_edge: Vector3 = b - miter_rb * edge_off + y_edge
+		var a_l_mid: Vector3 = a - miter_ra * mid_off + y_mid
+		var b_l_mid: Vector3 = b - miter_rb * mid_off + y_mid
+		var a_l_out: Vector3 = la_out_pt + y_out
+		var b_l_out: Vector3 = lb_out_pt + y_out
+		var a_l_edge_bot := Vector3(a_l_edge.x, la_drop_y, a_l_edge.z)
+		var b_l_edge_bot := Vector3(b_l_edge.x, lb_drop_y, b_l_edge.z)
+		var a_l_out_bot := Vector3(a_l_out.x, la_drop_y, a_l_out.z)
+		var b_l_out_bot := Vector3(b_l_out.x, lb_drop_y, b_l_out.z)
+
+		var a_r_under: Vector3 = a + miter_ra * under_off + y_under
+		var b_r_under: Vector3 = b + miter_rb * under_off + y_under
+		var a_r_edge: Vector3 = a + miter_ra * edge_off + y_edge
+		var b_r_edge: Vector3 = b + miter_rb * edge_off + y_edge
+		var a_r_mid: Vector3 = a + miter_ra * mid_off + y_mid
+		var b_r_mid: Vector3 = b + miter_rb * mid_off + y_mid
+		var a_r_out: Vector3 = ra_out_pt + y_out
+		var b_r_out: Vector3 = rb_out_pt + y_out
+		var a_r_edge_bot := Vector3(a_r_edge.x, ra_drop_y, a_r_edge.z)
+		var b_r_edge_bot := Vector3(b_r_edge.x, rb_drop_y, b_r_edge.z)
+		var a_r_out_bot := Vector3(a_r_out.x, ra_drop_y, a_r_out.z)
+		var b_r_out_bot := Vector3(b_r_out.x, rb_drop_y, b_r_out.z)
+
+		# Left inland apron + deep downward skirt (outward normal points -right)
+		_emit_colored_quad(shoulder_st, a_l_edge, a_l_under, b_l_edge, b_l_under, gravel_top)
+		_emit_colored_quad(shoulder_st, a_l_mid, a_l_edge, b_l_mid, b_l_edge, gravel_top)
+		_emit_colored_quad(shoulder_st, a_l_out, a_l_mid, b_l_out, b_l_mid, gravel_outer)
+		_emit_colored_quad_oriented(shoulder_st, a_l_edge_bot, b_l_edge_bot, a_l_edge, b_l_edge, -right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a_l_out_bot, b_l_out_bot, a_l_out, b_l_out, -right, skirt_dark)
+		# Right coastal apron + deep downward skirt (outward normal points +right)
+		_emit_colored_quad(shoulder_st, a_r_under, a_r_edge, b_r_under, b_r_edge, gravel_top)
+		_emit_colored_quad(shoulder_st, a_r_edge, a_r_mid, b_r_edge, b_r_mid, gravel_top)
+		_emit_colored_quad(shoulder_st, a_r_mid, a_r_out, b_r_mid, b_r_out, gravel_outer)
+		_emit_colored_quad_oriented(shoulder_st, a_r_edge_bot, b_r_edge_bot, a_r_edge, b_r_edge, right, skirt_dark)
+		_emit_colored_quad_oriented(shoulder_st, a_r_out_bot, b_r_out_bot, a_r_out, b_r_out, right, skirt_dark)
 
 	shoulder_st.generate_normals()
 	var shoulders := MeshInstance3D.new()
@@ -1195,30 +1315,6 @@ func _build_road_ribbon() -> void:
 	# Disable self-shadow casting on the flush curb apron so it never casts sawtooth edges on tarmac.
 	shoulders.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(shoulders)
-
-
-func _emit_road_quad(
-	st: SurfaceTool,
-	a0: Vector3,
-	a1: Vector3,
-	b0: Vector3,
-	b1: Vector3,
-	u0: float,
-	u1: float,
-	v0: float,
-	v1: float,
-	col: Color
-) -> void:
-	# Clockwise front-face winding yields +Y outward normals.
-	var verts: Array[Vector3] = [a0, b0, b1, a0, b1, a1]
-	var uvs: Array[Vector2] = [
-		Vector2(u0, v0), Vector2(u0, v1), Vector2(u1, v1),
-		Vector2(u0, v0), Vector2(u1, v1), Vector2(u1, v0),
-	]
-	for idx in range(verts.size()):
-		st.set_color(col)
-		st.set_uv(uvs[idx])
-		st.add_vertex(verts[idx])
 
 
 func _emit_colored_quad(
@@ -1287,7 +1383,8 @@ func _build_road_edge_kit() -> void:
 		Callable(self, "_sample_pose"),
 		Callable(self, "_sample_terrain_height_near"),
 		osm_barriers,
-		_tunnel_spans
+		_tunnel_spans,
+		_mitered_road_frames
 	)
 	_safe_log(
 		"INFO",

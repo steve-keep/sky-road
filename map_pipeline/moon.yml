@@ -22,36 +22,20 @@ tasks:
   build-sector:
     deps:
       - 'check-raw'
-    command:
-      - 'cargo'
-      - 'run'
-      - '--release'
-      - '--manifest-path'
-      - '../core_rs/Cargo.toml'
-      - '-p'
-      - 'solride_map_cli'
-      - '--'
-      - '--osm'
-      - '../assets/maps/islas-baleares-261225.osm.pbf'
-      - '--dem'
-      - '../assets/maps/output_hh.tif'
-      - '--out-dir'
-      - '../godot_app/routes/coastal_intro'
-      - '--sector'
-      - 'coastal_intro'
+    script: |
+      SECTOR="${SOLRIDE_SECTOR:-coastal_intro}"
+      cargo run --release --manifest-path ../core_rs/Cargo.toml -p solride_map_cli -- \
+        --osm ../assets/maps/islas-baleares-261225.osm.pbf \
+        --dem ../assets/maps/output_hh.tif \
+        --out-dir "../godot_app/routes/${SECTOR}" \
+        --sector "${SECTOR}"
     inputs:
       - '/assets/maps/islas-baleares-261225.osm.pbf'
       - '/assets/maps/output_hh.tif'
       - '/core_rs/solride_map_cli/src/**/*'
       - '/core_rs/solride_map_cli/Cargo.toml'
-    outputs:
-      - '/godot_app/routes/coastal_intro/road_spline.json'
-      - '/godot_app/routes/coastal_intro/terrain_height.bin'
-      - '/godot_app/routes/coastal_intro/terrain_mask.png'
-      - '/godot_app/routes/coastal_intro/sector_world.json'
-      - '/godot_app/routes/coastal_intro/route_meta.json'
     options:
-      cache: true
+      cache: false
       runInCI: false
 
   build-coastal-intro:

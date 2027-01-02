@@ -53,9 +53,9 @@ impl SectorBuildConfig {
     pub fn for_sector(sector_id: &str) -> Option<Self> {
         let bbox = BBox::for_sector(sector_id)?;
         let cell_size_m = match sector_id {
-            "coastal_intro" => 6.0,
-            "coll_de_soller" | "sa_calobra" => 10.0,
-            "cap_de_formentor" => 12.0,
+            "coastal_intro" => 4.0,
+            "coll_de_soller" | "sa_calobra" => 5.0,
+            "cap_de_formentor" => 6.0,
             _ => return None,
         };
         Some(Self {
@@ -317,13 +317,13 @@ mod tests {
     #[test]
     fn for_sector_resolves_all_four_mallorca_routes() {
         let coastal = SectorBuildConfig::for_sector("coastal_intro").expect("coastal");
-        assert!((coastal.terrain.cell_size_m - 6.0).abs() < 1e-6);
+        assert!((coastal.terrain.cell_size_m - 4.0).abs() < 1e-6);
         let soller = SectorBuildConfig::for_sector("coll_de_soller").expect("soller");
-        assert!((soller.terrain.cell_size_m - 10.0).abs() < 1e-6);
+        assert!((soller.terrain.cell_size_m - 5.0).abs() < 1e-6);
         let formentor = SectorBuildConfig::for_sector("cap_de_formentor").expect("formentor");
-        assert!((formentor.terrain.cell_size_m - 12.0).abs() < 1e-6);
+        assert!((formentor.terrain.cell_size_m - 6.0).abs() < 1e-6);
         let calobra = SectorBuildConfig::for_sector("sa_calobra").expect("calobra");
-        assert!((calobra.terrain.cell_size_m - 10.0).abs() < 1e-6);
+        assert!((calobra.terrain.cell_size_m - 5.0).abs() < 1e-6);
         assert!(SectorBuildConfig::for_sector("unknown_sector").is_none());
     }
 

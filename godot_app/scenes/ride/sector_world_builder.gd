@@ -25,7 +25,7 @@ func build(
 	terrain_fn: Callable,
 	plugin_resolver: MallorcaPluginResolver = null,
 	road_dist_fn: Callable = Callable(),
-	road_half_width_m: float = 3.5
+	road_half_width_m: float = 5.0
 ) -> Dictionary:
 	var stats: Dictionary = {
 		"buildings": 0,
