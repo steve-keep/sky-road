@@ -6,8 +6,8 @@ class_name TunnelBuilder
 # Keeps draw calls minimal for Android Mobile/Vulkan (1 vault mesh + 1 portal mesh +
 # 1 MultiMesh for fixtures + capped OmniLight3D pool).
 
-const INNER_HALF_W: float = 6.0
-const OUTER_HALF_W: float = 6.85
+const INNER_HALF_W: float = 6.4
+const OUTER_HALF_W: float = 7.25
 const WALL_BASE_Y: float = -1.2
 const OUTER_BASE_Y: float = -4.0
 const SPRINGLINE_Y: float = 2.1
@@ -15,7 +15,7 @@ const VAULT_RISE_M: float = 3.7
 const OUTER_VAULT_RISE_M: float = 4.55
 const ARC_SEGMENTS: int = 12
 const SAMPLE_STEP_M: float = 5.0
-const PORTAL_HALF_W: float = 8.4
+const PORTAL_HALF_W: float = 8.8
 const PORTAL_TOP_Y: float = 7.6
 const PORTAL_BOT_Y: float = -3.2
 const PORTAL_DEPTH_M: float = 1.5
@@ -113,8 +113,8 @@ func build(
 			var lfwd: Vector3 = lf["fwd"]
 			var lr: Vector3 = lf["right"]
 			var basis := Basis(lr, Vector3.UP, -lfwd)
-			lamp_transforms.append(Transform3D(basis, lp - lr * 4.75 + Vector3(0.0, 4.05, 0.0)))
-			lamp_transforms.append(Transform3D(basis, lp + lr * 4.75 + Vector3(0.0, 4.05, 0.0)))
+			lamp_transforms.append(Transform3D(basis, lp - lr * 5.15 + Vector3(0.0, 4.05, 0.0)))
+			lamp_transforms.append(Transform3D(basis, lp + lr * 5.15 + Vector3(0.0, 4.05, 0.0)))
 			lamp_d += LAMP_INTERVAL_M
 
 		# Pooled interior lights (capped globally so Mobile/Vulkan stays fast).

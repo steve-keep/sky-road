@@ -180,7 +180,7 @@ func build(
 		if d < 520.0:
 			var toe_seed: int = _world_hash(pos.x, pos.z, route_seed + 91)
 			var toe_side: float = -1.0 if (int(d) % 2 == 0) else 1.0
-			var toe_off: float = lerpf(7.3, 10.6, _hash_01(toe_seed, 1)) if toe_side < 0.0 else lerpf(7.4, 10.9, _hash_01(toe_seed, 1))
+			var toe_off: float = lerpf(8.2, 11.4, _hash_01(toe_seed, 1)) if toe_side < 0.0 else lerpf(8.3, 11.7, _hash_01(toe_seed, 1))
 			var tx: float = pos.x + right.x * (toe_side * toe_off) + fwd.x * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
 			var tz: float = pos.z + right.z * (toe_side * toe_off) + fwd.z * lerpf(-4.0, 4.0, _hash_01(toe_seed, 2))
 			var ty: float = float(terrain_fn.call(tx, tz, d))

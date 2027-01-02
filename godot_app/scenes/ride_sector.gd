@@ -17,6 +17,11 @@ const MAX_SPEED_KMH: float = 60.0
 const SPEED_STEP_KMH: float = 4.0
 const BASE_FOV_DEG: float = 62.0
 const MAX_FOV_DEG: float = 69.0
+const RIDER_YAW_DAMPING: float = 10.0
+const CAM_YAW_DAMPING: float = 4.2
+const CAM_POS_DAMPING: float = 5.2
+const CAM_LOOK_DAMPING: float = 6.5
+const CAM_LOOK_AHEAD_M: float = 12.5
 
 const ENV_PRESET_PATH: String = "res://lookdev/mediterranean_coast_env.tres"
 const SKY_PANORAMA_NAME: String = "mallorca_sunset_panorama.png"
@@ -70,7 +75,10 @@ var _ocean_mesh: MeshInstance3D
 var _ocean_mat: ShaderMaterial
 var _camera: Camera3D
 var _hud: RideHud
+var _rider_initialized: bool = false
+var _rider_yaw_smooth: float = 0.0
 var _cam_initialized: bool = false
+var _cam_yaw_smooth: float = 0.0
 var _cam_smooth_pos: Vector3 = Vector3.ZERO
 var _cam_smooth_look: Vector3 = Vector3.ZERO
 var _cam_pitch_smooth: float = 0.0
@@ -1233,8 +1241,8 @@ func _build_road_ribbon() -> void:
 	var skirt_dark := Color("#655B4C")
 	var under_off: float = ROAD_HALF_W + 0.15
 	var edge_off: float = RIBBON_HALF_W + 0.03
-	var mid_off: float = ROAD_HALF_W + 1.45
-	var out_off: float = ROAD_HALF_W + 3.20
+	var mid_off: float = ROAD_HALF_W + 1.65
+	var out_off: float = ROAD_HALF_W + 3.60
 	var y_under := Vector3(0.0, -0.045, 0.0)
 	var y_edge := Vector3(0.0, -0.02, 0.0)
 	var y_mid := Vector3(0.0, -0.10, 0.0)
@@ -1440,7 +1448,7 @@ func _build_sector_world_features() -> Dictionary:
 		Callable(self, "_sample_terrain_height"),
 		_plugin_resolver,
 		Callable(self, "_approx_dist_to_road"),
-		ROAD_HALF_W
+		ROAD_HALF_W + 1.5
 	)
 
 
@@ -1506,10 +1514,16 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 		fwd_ahead = flat_dir
 	var curvature: float = flat_dir.cross(fwd_ahead).y
 
-	if flat_dir.length_squared() > 1e-6:
-		_cyclist.look_at_from_position(pos, pos + flat_dir, Vector3.UP)
+	var raw_yaw: float = atan2(-flat_dir.x, -flat_dir.z)
+	var rider_yaw_alpha: float = 1.0 if (snap or not _rider_initialized) else (1.0 - exp(-RIDER_YAW_DAMPING * delta))
+	if snap or not _rider_initialized:
+		_rider_yaw_smooth = raw_yaw
+		_rider_initialized = true
 	else:
-		_cyclist.position = pos
+		_rider_yaw_smooth = lerp_angle(_rider_yaw_smooth, raw_yaw, rider_yaw_alpha)
+
+	var rider_dir := Vector3(-sin(_rider_yaw_smooth), 0.0, -cos(_rider_yaw_smooth))
+	_cyclist.look_at_from_position(pos, pos + rider_dir, Vector3.UP)
 
 	var speed_mps: float = _speed_kmh / 3.6
 	var snapshot: Dictionary = {
@@ -1526,39 +1540,52 @@ func _update_rider_and_camera(delta: float, snap: bool) -> void:
 	if _ocean_mat != null:
 		_ocean_mat.set_shader_parameter("coast_x_ref", pos.x + 26.0)
 
-	var alpha: float = 1.0 if (snap or not _cam_initialized) else clampf(delta * 4.8, 0.0, 1.0)
-	var right: Vector3 = flat_dir.cross(Vector3.UP).normalized()
+	# Frame-rate-independent exponential damping decoupled for yaw, position, and look-at target.
+	var cam_yaw_alpha: float = 1.0 if (snap or not _cam_initialized) else (1.0 - exp(-CAM_YAW_DAMPING * delta))
+	var cam_pos_alpha: float = 1.0 if (snap or not _cam_initialized) else (1.0 - exp(-CAM_POS_DAMPING * delta))
+	var cam_look_alpha: float = 1.0 if (snap or not _cam_initialized) else (1.0 - exp(-CAM_LOOK_DAMPING * delta))
+
+	if snap or not _cam_initialized:
+		_cam_yaw_smooth = raw_yaw
+	else:
+		_cam_yaw_smooth = lerp_angle(_cam_yaw_smooth, raw_yaw, cam_yaw_alpha)
+
+	var cam_fwd := Vector3(-sin(_cam_yaw_smooth), 0.0, -cos(_cam_yaw_smooth))
+	var cam_right: Vector3 = cam_fwd.cross(Vector3.UP).normalized()
 	# Keep rider and chase camera centered near u=0.5 with subtle inside-corner look bias.
 	var desired_lat: float = clampf(curvature * 2.8, -0.55, 0.55)
-	_cam_lat_smooth = lerpf(_cam_lat_smooth, desired_lat, alpha)
+	_cam_lat_smooth = desired_lat if (snap or not _cam_initialized) else lerpf(_cam_lat_smooth, desired_lat, cam_pos_alpha)
 	var desired_pitch: float = clampf(grade * 0.08, -0.8, 1.0)
-	_cam_pitch_smooth = lerpf(_cam_pitch_smooth, desired_pitch, alpha)
+	_cam_pitch_smooth = desired_pitch if (snap or not _cam_initialized) else lerpf(_cam_pitch_smooth, desired_pitch, cam_pos_alpha)
 
 	var in_tunnel: bool = _is_in_tunnel(_distance_m)
 	var cam_lat_clamped: float = clampf(_cam_lat_smooth, -0.55, 0.55) if in_tunnel else _cam_lat_smooth
-	var desired_pos: Vector3 = pos - flat_dir * 7.8 + right * cam_lat_clamped + Vector3(0.0, 3.1 + _cam_pitch_smooth, 0.0)
+	var desired_pos: Vector3 = pos - cam_fwd * 8.2 + cam_right * cam_lat_clamped + Vector3(0.0, 3.15 + _cam_pitch_smooth, 0.0)
 	if in_tunnel:
 		desired_pos.y = clampf(desired_pos.y, pos.y + 1.5, pos.y + 4.25)
 	else:
 		var min_ground: float = maxf(pos.y, _sample_terrain_height(desired_pos.x, desired_pos.z)) + 1.55
 		if desired_pos.y < min_ground:
 			desired_pos.y = min_ground
-	var desired_look: Vector3 = pos + flat_dir * 9.0 + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
+
+	var look_ahead_s: Dictionary = _sample_pose(minf(_distance_m + CAM_LOOK_AHEAD_M, _total_length_m))
+	var look_ahead_pos := Vector3(float(look_ahead_s["x"]), float(look_ahead_s["y"]), float(look_ahead_s["z"]))
+	var desired_look: Vector3 = look_ahead_pos + Vector3(0.0, 1.45 - _cam_pitch_smooth * 0.35, 0.0)
 
 	if snap or not _cam_initialized:
 		_cam_smooth_pos = desired_pos
 		_cam_smooth_look = desired_look
 		_cam_initialized = true
 	else:
-		_cam_smooth_pos = _cam_smooth_pos.lerp(desired_pos, alpha)
-		_cam_smooth_look = _cam_smooth_look.lerp(desired_look, alpha)
+		_cam_smooth_pos = _cam_smooth_pos.lerp(desired_pos, cam_pos_alpha)
+		_cam_smooth_look = _cam_smooth_look.lerp(desired_look, cam_look_alpha)
 
 	if not _cam_smooth_pos.is_equal_approx(_cam_smooth_look):
 		_camera.look_at_from_position(_cam_smooth_pos, _cam_smooth_look, Vector3.UP)
 	else:
 		_camera.global_position = _cam_smooth_pos
 	var speed_t: float = clampf((_speed_kmh - MIN_SPEED_KMH) / (MAX_SPEED_KMH - MIN_SPEED_KMH), 0.0, 1.0)
-	_camera.fov = lerpf(_camera.fov, lerpf(BASE_FOV_DEG, MAX_FOV_DEG, speed_t), alpha)
+	_camera.fov = lerpf(_camera.fov, lerpf(BASE_FOV_DEG, MAX_FOV_DEG, speed_t), cam_pos_alpha)
 
 	if _hud != null:
 		_hud.update_telemetry(_speed_kmh, _distance_m, grade, pos.y)
@@ -1571,24 +1598,58 @@ func _sample_pose(dist_m: float) -> Dictionary:
 			var y_safe: float = maxf(float(core_sample.get("y", 4.5)), 4.5) if not _is_real_sector else float(core_sample.get("y", 0.0))
 			core_sample["y"] = y_safe
 			return core_sample
-	if _waypoints.size() < 2:
+	var n: int = _waypoints.size()
+	if n < 2:
 		return {"x": 0.0, "y": 4.5, "z": 0.0, "forward_x": 0.0, "forward_y": 0.0, "forward_z": -1.0, "grade_pct": 0.0}
 	var clamped: float = clampf(dist_m, 0.0, _total_length_m)
-	var idx: int = 0
-	for i in range(_waypoints.size() - 1):
-		idx = i
-		if float(_waypoints[i + 1]["distance_m"]) >= clamped:
-			break
+	var idx: int = _find_seg_for_distance(clamped)
 	var a: Dictionary = _waypoints[idx]
 	var b: Dictionary = _waypoints[idx + 1]
-	var span: float = maxf(float(b["distance_m"]) - float(a["distance_m"]), 1e-6)
-	var t: float = clampf((clamped - float(a["distance_m"])) / span, 0.0, 1.0)
-	var pa: Vector3 = _wp_pos(a)
-	var pb: Vector3 = _wp_pos(b)
-	var d: Vector3 = pb - pa
-	var fwd: Vector3 = d.normalized() if d.length_squared() > 1e-6 else Vector3.FORWARD
-	var pos: Vector3 = pa.lerp(pb, t)
-	return {"x": pos.x, "y": pos.y, "z": pos.z, "forward_x": fwd.x, "forward_y": fwd.y, "forward_z": fwd.z, "grade_pct": lerpf(float(a.get("grade_pct", 0.0)), float(b.get("grade_pct", 0.0)), t)}
+	var d1: float = float(a["distance_m"])
+	var d2: float = float(b["distance_m"])
+	var h: float = maxf(d2 - d1, 1e-6)
+	var u: float = clampf((clamped - d1) / h, 0.0, 1.0)
+	var u2: float = u * u
+	var u3: float = u2 * u
+
+	var p1: Vector3 = _wp_pos(a)
+	var p2: Vector3 = _wp_pos(b)
+	var m1: Vector3 = _wp_tangent_at(idx) * h
+	var m2: Vector3 = _wp_tangent_at(idx + 1) * h
+
+	var h00: float = 2.0 * u3 - 3.0 * u2 + 1.0
+	var h10: float = u3 - 2.0 * u2 + u
+	var h01: float = -2.0 * u3 + 3.0 * u2
+	var h11: float = u3 - u2
+	var pos: Vector3 = p1 * h00 + m1 * h10 + p2 * h01 + m2 * h11
+
+	var dh00: float = 6.0 * u2 - 6.0 * u
+	var dh10: float = 3.0 * u2 - 4.0 * u + 1.0
+	var dh01: float = -6.0 * u2 + 6.0 * u
+	var dh11: float = 3.0 * u2 - 2.0 * u
+	var deriv: Vector3 = p1 * dh00 + m1 * dh10 + p2 * dh01 + m2 * dh11
+	var fwd: Vector3 = deriv.normalized() if deriv.length_squared() > 1e-8 else (p2 - p1).normalized()
+	if fwd.length_squared() < 1e-6:
+		fwd = Vector3.FORWARD
+	return {
+		"x": pos.x,
+		"y": pos.y,
+		"z": pos.z,
+		"forward_x": fwd.x,
+		"forward_y": fwd.y,
+		"forward_z": fwd.z,
+		"grade_pct": lerpf(float(a.get("grade_pct", 0.0)), float(b.get("grade_pct", 0.0)), u),
+	}
+
+
+func _wp_tangent_at(idx: int) -> Vector3:
+	var last: int = _waypoints.size() - 1
+	var i0: int = 0 if idx == 0 else (last - 1 if idx >= last else idx - 1)
+	var i1: int = 1 if idx == 0 else (last if idx >= last else idx + 1)
+	var p0: Vector3 = _wp_pos(_waypoints[i0])
+	var p1: Vector3 = _wp_pos(_waypoints[i1])
+	var span: float = maxf(float(_waypoints[i1]["distance_m"]) - float(_waypoints[i0]["distance_m"]), 1e-6)
+	return (p1 - p0) / span
 
 
 func _sample_terrain_height(x: float, z: float) -> float:
@@ -1708,6 +1769,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _restart_ride() -> void:
 	_distance_m = 0.0
 	_finished = false
+	_rider_initialized = false
+	_cam_initialized = false
 	if _hud != null:
 		_hud.set_finished(false)
 	_update_rider_and_camera(0.0, true)

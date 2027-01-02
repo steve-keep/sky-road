@@ -6,7 +6,10 @@ class_name SectorWorldBuilder
 # ground so nothing floats, and resolves optional overrides via MallorcaPluginResolver.
 
 const STONE_SHADER_PATH: String = "res://shaders/dry_stone_wall.gdshader"
-const BUILDING_SINK_M: float = 2.0
+const BUILDING_SINK_M: float = 2.5
+const MAX_BUILDING_SLOPE_RELIEF_M: float = 7.5
+const MAX_FOUNDATION_DROP_M: float = 6.5
+const MAX_BARRIER_SLOPE_RATIO: float = 1.4
 const BARRIER_SINK_M: float = 1.4
 const ROOF_OVERHANG_M: float = 0.28
 const ROOF_PITCH_RATIO: float = 0.28
@@ -157,8 +160,15 @@ func _build_buildings(
 			min_y = minf(min_y, cy)
 			max_y = maxf(max_y, cy)
 
-		var base_y: float = min_y - BUILDING_SINK_M
-		var eave_y: float = max_y + height_m
+		# Cull buildings perched on sheer cliff faces so they never stretch into vertical spikes.
+		var slope_relief: float = max_y - min_y
+		if slope_relief > MAX_BUILDING_SLOPE_RELIEF_M:
+			cull_terrain += 1
+			continue
+
+		var ref_y: float = cy if cy > -9000.0 else ((min_y + max_y) * 0.5)
+		var base_y: float = maxf(min_y - BUILDING_SINK_M, ref_y - MAX_FOUNDATION_DROP_M)
+		var eave_y: float = minf(max_y, ref_y + 2.0) + height_m
 		var seed_hash: int = _world_hash(centroid.x, centroid.y)
 		var wall_col: Color = stucco_palette[posmod(seed_hash, stucco_palette.size())]
 		var wall_dark: Color = wall_col.darkened(0.08)
@@ -288,6 +298,8 @@ func _build_barriers(
 			var ya: float = float(terrain_fn.call(a2.x, a2.y))
 			var yb: float = float(terrain_fn.call(b2.x, b2.y))
 			if ya < -9000.0 or yb < -9000.0:
+				continue
+			if absf(yb - ya) > dir2.length() * MAX_BARRIER_SLOPE_RATIO:
 				continue
 
 			var a_bot := Vector3(a2.x, ya - BARRIER_SINK_M, a2.y)

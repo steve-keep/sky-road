@@ -34,7 +34,7 @@ pub struct TerrainConfig {
     pub buffer_m: f64,
     /// Grid vertex spacing (meters).
     pub cell_size_m: f64,
-    /// Half-width of the flattened roadbed (`5.0 m` = `10.0 m` road width).
+    /// Half-width of the flattened roadbed (`6.5 m` fits `10.0 m` tarmac + shoulders + barriers).
     pub road_half_width_m: f64,
     /// Smoothstep shoulder blend zone width outside the carved bench edge (`5.0 m`).
     pub shoulder_blend_m: f64,
@@ -46,7 +46,7 @@ impl Default for TerrainConfig {
             buffer_m: 150.0,
             // 5.0 m resolves steep mountain switchbacks cleanly while staying Mobile-safe.
             cell_size_m: 5.0,
-            road_half_width_m: 5.0,
+            road_half_width_m: 6.5,
             shoulder_blend_m: 5.0,
         }
     }
@@ -694,7 +694,7 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 20.0,
             cell_size_m: 5.0,
-            road_half_width_m: 5.0,
+            road_half_width_m: 6.5,
             shoulder_blend_m: 5.0,
         };
         let grid = build_carved_terrain(&spline, &proj, &dem, &cfg).expect("terrain built");
@@ -802,7 +802,7 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 20.0,
             cell_size_m: 10.0,
-            road_half_width_m: 5.0,
+            road_half_width_m: 6.5,
             shoulder_blend_m: 5.0,
         };
         // Spline runs north along -Z so -X is inland (left) and +X is coastal (right).
@@ -888,7 +888,7 @@ mod tests {
         let cfg = TerrainConfig {
             buffer_m: 40.0,
             cell_size_m: 5.0,
-            road_half_width_m: 5.0,
+            road_half_width_m: 6.5,
             shoulder_blend_m: 5.0,
         };
         let grid = build_carved_terrain(&spline, &proj, &dem, &cfg).expect("switchback grid");
@@ -910,7 +910,7 @@ mod tests {
                 }
             }
         }
-        // Bilinearly sampled terrain across every lane offset [-5.0m .. +5.0m] stays below road_y.
+        // Bilinearly sampled terrain across every lane + shoulder offset [-6.5m .. +6.5m].
         for pair in spline.windows(2) {
             let a = pair[0];
             let b = pair[1];
@@ -923,7 +923,7 @@ mod tests {
                 let cx = a.x + dx * frac;
                 let cy = a.y + (b.y - a.y) * frac;
                 let cz = a.z + dz * frac;
-                for lat in [-5.0, -2.5, 0.0, 2.5, 5.0] {
+                for lat in [-6.5, -3.25, 0.0, 3.25, 6.5] {
                     let sx = cx + rx * lat;
                     let sz = cz + rz * lat;
                     if let Some(ty) = sample_grid_bilinear(&grid, sx, sz) {

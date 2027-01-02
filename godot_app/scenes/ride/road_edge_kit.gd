@@ -8,6 +8,9 @@ class_name RoadEdgeKit
 #   - Low stone curb + double-rail timber guardrail: placed only at coastal/steep drop-offs.
 
 const ROAD_HALF_W: float = 5.0
+const WALL_SHOULDER_BUFFER_M: float = 1.25
+const GUARDRAIL_SHOULDER_BUFFER_M: float = 1.15
+const BOLLARD_OUTER_OFFSET_M: float = 2.35
 const MITER_CLAMP: float = 1.65
 const BOLLARD_STRAIGHT_INTERVAL: float = 48.0
 const BOLLARD_CORNER_INTERVAL: float = 18.0
@@ -224,7 +227,7 @@ func _build_walls_and_guardrails(
 
 		# Left flank: continuous mitered retaining wall or curb + timber guardrail.
 		if left_cut_wall:
-			var w_off: float = ROAD_HALF_W + 0.58
+			var w_off: float = ROAD_HALF_W + WALL_SHOULDER_BUFFER_M
 			var w_thick: float = 0.84
 			var w_sink: float = clampf(maxf(2.2, maxf(-dl6, -dl12) + 1.2), 2.2, 10.0)
 			var w_vis_h: float = 0.92 if maxf(dl6, dl12) >= RETAINING_DELTA_Y_M else 0.72
@@ -265,7 +268,7 @@ func _build_walls_and_guardrails(
 
 		# Right flank: continuous mitered retaining wall or curb + timber guardrail.
 		if right_cut_wall:
-			var rw_off: float = ROAD_HALF_W + 0.58
+			var rw_off: float = ROAD_HALF_W + WALL_SHOULDER_BUFFER_M
 			var rw_thick: float = 0.84
 			var rw_sink: float = clampf(maxf(2.2, maxf(-dr6, -dr12) + 1.2), 2.2, 10.0)
 			var rw_vis_h: float = 0.92 if maxf(dr6, dr12) >= RETAINING_DELTA_Y_M else 0.72
@@ -384,7 +387,7 @@ func _emit_guardrail_side(
 	var in_dir: Vector3 = -out_dir
 	var ma: Vector3 = miter_ra * side_sign
 	var mb: Vector3 = miter_rb * side_sign
-	var curb_off: float = ROAD_HALF_W + 0.34
+	var curb_off: float = ROAD_HALF_W + GUARDRAIL_SHOULDER_BUFFER_M
 	var curb_thick: float = 0.56
 	var curb_sink: float = 1.80
 	var ra0: Vector3 = a + ma * curb_off + Vector3(0.0, -curb_sink, 0.0)
@@ -500,7 +503,7 @@ func _build_chevron_bollards(
 
 		var b := Basis(right, Vector3.UP, -fwd)
 		for side in sides:
-			var base: Vector3 = pos + right * (side * (ROAD_HALF_W + 1.15))
+			var base: Vector3 = pos + right * (side * (ROAD_HALF_W + BOLLARD_OUTER_OFFSET_M))
 			pillar_xf.append(Transform3D(b, base + Vector3(0.0, 0.44, 0.0)))
 			band_xf.append(Transform3D(b, base + Vector3(0.0, 0.72, 0.0)))
 			cap_xf.append(Transform3D(b, base + Vector3(0.0, 0.97, 0.0)))

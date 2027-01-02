@@ -81,8 +81,8 @@ void fragment() {
 	wear_band = clamp(wear_band * (0.72 + n_streak * 0.45), 0.0, 1.0);
 	asphalt *= (1.0 - wear_band * wear_strength * 0.45);
 
-	// Soft faded edge lines tucked just inside road_half_width_m.
-	float edge_center_m = road_half_width_m - 0.34;
+	// Soft faded edge lines inset ~0.50 m inside road_half_width_m.
+	float edge_center_m = road_half_width_m - 0.50;
 	float half_edge_w = edge_line_width_m * 0.5;
 	float edge_mask = 1.0 - smoothstep(half_edge_w - fw_lat, half_edge_w + fw_lat, abs(abs_lat_m - edge_center_m));
 

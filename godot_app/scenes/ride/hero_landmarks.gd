@@ -25,7 +25,7 @@ func build(
 	if not world_landmarks.is_empty():
 		for item in world_landmarks:
 			if item is Dictionary:
-				_place_world_landmark(item as Dictionary, sample_fn, plugin_resolver)
+				_place_world_landmark(item as Dictionary, sample_fn, terrain_fn, plugin_resolver)
 		if get_child_count() > 0:
 			return
 
@@ -57,13 +57,28 @@ func build(
 func _place_world_landmark(
 	entry: Dictionary,
 	sample_fn: Callable,
+	terrain_fn: Callable,
 	plugin_resolver: MallorcaPluginResolver
 ) -> void:
 	var pos_var: Variant = entry.get("position", [])
 	if not (pos_var is Array) or (pos_var as Array).size() < 3:
 		return
 	var p: Array = pos_var as Array
-	var spawn_pos := Vector3(float(p[0]), float(p[1]) - 2.4, float(p[2]))
+	var wx: float = float(p[0])
+	var wz: float = float(p[2])
+	var ground_y: float = float(p[1])
+	var ty: float = float(terrain_fn.call(wx, wz))
+	if ty > -9000.0:
+		var t_l: float = float(terrain_fn.call(wx - 4.0, wz))
+		var t_r: float = float(terrain_fn.call(wx + 4.0, wz))
+		var t_u: float = float(terrain_fn.call(wx, wz - 4.0))
+		var t_d: float = float(terrain_fn.call(wx, wz + 4.0))
+		var lo_y: float = minf(ty, minf(minf(t_l, t_r), minf(t_u, t_d)))
+		var hi_y: float = maxf(ty, maxf(maxf(t_l, t_r), maxf(t_u, t_d)))
+		if lo_y > -9000.0 and (hi_y - lo_y) > 9.5:
+			return
+		ground_y = lo_y if lo_y > -9000.0 else ty
+	var spawn_pos := Vector3(wx, ground_y - 2.6, wz)
 	var kind: String = str(entry.get("kind", "tower"))
 
 	var node: Node3D = null
